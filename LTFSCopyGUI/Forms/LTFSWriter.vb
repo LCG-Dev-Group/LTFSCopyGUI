@@ -10507,6 +10507,7 @@ Public Class LTFSWriter
                     PrintMsg($"Position = {Loc.ToString()}", LogOnly:=True)
                     If Not Loc.EOP Then
                         If Not TryReloadTapeLocked(handleSnapshot, LockVolume) Then Return
+                        Threading.Interlocked.Increment(CapReduceCount)
                     End If
                     If TapeEjectedReadOnly OrElse driveHandle <> handleSnapshot Then Return
                     RefreshCapacity()
