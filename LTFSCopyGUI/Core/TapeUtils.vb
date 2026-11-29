@@ -6341,10 +6341,11 @@ Public Class TapeUtils
         Dim Fixed As Boolean = False
         Dim Add_Code As Integer
         Dim Valid As Boolean = ((sense(0) >> 7) = 1)
-        If (sense(0) And &H7F) = &H70 Then
+        Dim responseCode As Integer = sense(0) And &H7F
+        If responseCode = &H70 Then
             Msg.AppendLine("Error code represents current error")
             Fixed = True
-        ElseIf (sense(0) And &H7F) = &H71 Then
+        ElseIf responseCode = &H71 Then
             Msg.AppendLine("Error code represents deferred error")
             Fixed = True
         End If
@@ -6417,6 +6418,28 @@ Public Class TapeUtils
             If ((sense(21) >> 3) And 1) = 1 Then
                 Msg.AppendLine("Clean is required")
             End If
+        ElseIf sense.Length >= 8 AndAlso (responseCode = &H72 OrElse responseCode = &H73) Then
+            Dim limit As Integer = Math.Min(sense.Length, 8 + CInt(sense(7)))
+            Dim offset As Integer = 8
+            While offset + 1 < limit
+                Dim descriptorLength As Integer = 2 + CInt(sense(offset + 1))
+                If offset + descriptorLength > limit Then Exit While
+                If sense(offset) = &H9 AndAlso descriptorLength = 14 Then
+                    Dim status As Byte = sense(offset + 13)
+                    Dim errorRegister As Byte = sense(offset + 3)
+                    Dim flags As New List(Of String)
+                    If (status And &H80) <> 0 Then flags.Add("BSY")
+                    If (status And &H20) <> 0 Then flags.Add("DF")
+                    If (status And &H8) <> 0 Then flags.Add("DRQ")
+                    If (status And &H1) <> 0 Then flags.Add("ERR")
+
+                    Dim statusText As String = If(flags.Count > 0, " (" & String.Join(", ", flags) & ")", "")
+                    Dim errorText As String = If((status And &H1) <> 0 AndAlso (errorRegister And &H4) <> 0, " (ABRT)", "")
+                    Msg.AppendLine($"ATA Status: 0x{status:X2}{statusText}, Error: 0x{errorRegister:X2}{errorText}")
+                    Return Msg.ToString()
+                End If
+                offset += descriptorLength
+            End While
         End If
         Dim additionalCode As String = Byte2Hex(New Byte() {sense(12), sense(13)}).Replace(" ", "")
         Msg.Append("Additional code: 0x" & additionalCode & " ")

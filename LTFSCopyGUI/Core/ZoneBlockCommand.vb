@@ -70,9 +70,9 @@ Public Class ZBCDeviceHelper
             ZoneCondition = CType(RawData(StartByte + 1) >> 4 And &HF, ZoneConditionDef)
             NON_SEQ = ((RawData(StartByte + 1) >> 1 And 1) <> 0)
             RESET = ((RawData(StartByte + 1) >> 0 And 1) <> 0)
-            ZoneLength = BigEndianConverter.ToUInt64(RawData, StartByte + 8)
-            ZoneStartLBA = BigEndianConverter.ToUInt64(RawData, StartByte + 16)
-            ZoneWritePointerLBA = BigEndianConverter.ToUInt64(RawData, StartByte + 24)
+            ZoneLength = ZBCDeviceHelper.ReadZoneUInt64(RawData, StartByte + 8)
+            ZoneStartLBA = ZBCDeviceHelper.ReadZoneUInt64(RawData, StartByte + 16)
+            ZoneWritePointerLBA = ZBCDeviceHelper.ReadZoneUInt64(RawData, StartByte + 24)
         End Sub
     End Class
     Public Property ZoneList As New List(Of Zone)
@@ -86,16 +86,133 @@ Public Class ZBCDeviceHelper
         ReportZones()
         RaiseEvent StatusReport($"SectorLEN={SectorLength} Zonecount={ZoneList.Count} OpenedZoneCount={CurrentOpenedZone.Count}/{MaxZoneOpened}")
     End Sub
+    Private Shared Function ReadZoneUInt64(data As Byte(), offset As Integer) As ULong
+        Return (CULng(BigEndianConverter.ToUInt32(data, offset)) << 32) Or
+            CULng(BigEndianConverter.ToUInt32(data, offset + 4))
+    End Function
+
+    Friend Shared Function SatCommandSucceeded(transportSucceeded As Boolean, sense As Byte()) As Boolean
+        If Not transportSucceeded Then Return False
+        If sense Is Nothing OrElse sense.Length < 8 Then Return True
+        Select Case sense(0) And &H7F
+            Case &H70, &H71
+                Return (sense(2) And &HF) = 0
+            Case &H72, &H73
+                If (sense(1) And &HF) <> 0 Then Return False
+                Dim limit As Integer = Math.Min(sense.Length, 8 + CInt(sense(7)))
+                Dim offset As Integer = 8
+                While offset + 1 < limit
+                    Dim length As Integer = 2 + CInt(sense(offset + 1))
+                    If offset + length > limit Then Exit While
+                    If sense(offset) = &H9 AndAlso length >= 14 Then
+                        ' ATA status bits BSY, DF, and ERR indicate unsuccessful completion.
+                        Return (sense(offset + 13) And &HA1) = 0
+                    End If
+                    offset += length
+                End While
+        End Select
+        Return True
+    End Function
+
+    Public Property UseSat As Boolean
+
+    Private Shared Function BuildAtaPassThrough(command As Byte, protocol As TapeUtils.SATDef.Protocol,
+                                                transferFlags As Byte, features As Integer, sectorCount As Integer,
+                                                lba As ULong, device As Byte, extended As Boolean) As Byte()
+        If lba > &HFFFFFFFFFFFFUL Then Throw New ArgumentOutOfRangeException(NameOf(lba))
+        Return {&H85, CByte((CInt(protocol) << 1) Or If(extended, 1, 0)), transferFlags,
+                CByte((features >> 8) And &HFF), CByte(features And &HFF),
+                CByte((sectorCount >> 8) And &HFF), CByte(sectorCount And &HFF),
+                CByte((lba >> 24) And &HFFUL), CByte(lba And &HFFUL),
+                CByte((lba >> 32) And &HFFUL), CByte((lba >> 8) And &HFFUL),
+                CByte((lba >> 40) And &HFFUL), CByte((lba >> 16) And &HFFUL),
+                device, command, 0}
+    End Function
+
+    Friend Shared Function BuildSatReadWrite(lba As ULong, sectorCount As Integer, sectorSize As Integer, read As Boolean) As Byte()
+        If sectorCount < 1 OrElse sectorCount > &HFFFF Then Throw New ArgumentOutOfRangeException(NameOf(sectorCount))
+        ' Transfer length comes from COUNT, in device logical sectors.
+        Dim transferFlags As Byte = CByte(&H6 Or If(read, &H8, 0) Or If(sectorSize = 512, 0, &H10))
+        Return BuildAtaPassThrough(If(read, CByte(&H25), CByte(&H35)), TapeUtils.SATDef.Protocol.DMA,
+                                   transferFlags, 0, sectorCount, lba, &H40, True)
+    End Function
+
+    Friend Shared Function BuildSatZoneOut(scsiCdb As Byte()) As Byte()
+        Dim allZones As Integer = scsiCdb(14) And 1
+        Dim lba As ULong = If(allZones <> 0, 0UL, ReadZoneUInt64(scsiCdb, 2))
+        Dim features As Integer = (allZones << 8) Or (scsiCdb(1) And &H1F)
+        Return BuildAtaPassThrough(&H9F, TapeUtils.SATDef.Protocol.NonData, 0, features, 0, lba, &H40, True)
+    End Function
+
+    Friend Shared Function ReadSatZoneReport(handle As IntPtr, ByRef cdb As Byte(), requestedBytes As Integer,
+                                             ByRef sense As Byte()) As Byte()
+        ' ZAC report allocation is in 512-byte units even on 4Kn disks.
+        Dim blocks As Integer = (requestedBytes + 511) \ 512
+        Dim features As Integer = (CInt(cdb(14)) And &HBF) << 8
+        cdb = BuildAtaPassThrough(&H4A, TapeUtils.SATDef.Protocol.DMA, &HE, features, blocks,
+                                 ReadZoneUInt64(cdb, 2), &H40, True)
+        Dim data(blocks * 512 - 1) As Byte
+        Dim commandSense As Byte() = Nothing
+        Dim success = TapeUtils.SendSCSICommand(handle, cdb, data, 1,
+                                                 Function(value)
+                                                     commandSense = value
+                                                     Return True
+                                                 End Function, 60)
+        sense = If(commandSense, New Byte(63) {})
+        If Not SatCommandSucceeded(success, sense) Then Return Nothing
+
+        ' Convert the numeric fields to the format consumed by the existing ZBC parser.
+        Dim descriptorCount As Integer = CInt(Math.Min(BitConverter.ToUInt32(data, 0) \ 64UI,
+                                                        CUInt((data.Length - 64) \ 64)))
+        Array.Reverse(data, 0, 4)
+        Array.Reverse(data, 8, 8)
+        Array.Reverse(data, 16, 8)
+        For offset As Integer = 64 To descriptorCount * 64 Step 64
+            Array.Reverse(data, offset + 8, 8)
+            Array.Reverse(data, offset + 16, 8)
+            Array.Reverse(data, offset + 24, 8)
+        Next
+        Array.Resize(data, requestedBytes)
+        Return data
+    End Function
+
+    Friend Shared Function GetSatSectorLength(handle As IntPtr) As UShort
+        Dim cdb = BuildAtaPassThrough(&HEC, TapeUtils.SATDef.Protocol.PIODataIn, &HE, 0, 1, 0, 0, False)
+        Dim identify(511) As Byte
+        Dim sense As Byte() = Nothing
+        Dim succeeded = TapeUtils.SendSCSICommand(handle, cdb, identify, 1,
+                                                   Function(value)
+                                                       sense = value
+                                                       Return True
+                                                   End Function, 30)
+        If Not SatCommandSucceeded(succeeded, sense) Then
+            Throw New IOException("ATA IDENTIFY DEVICE failed.")
+        End If
+        Dim sectorInfo = BitConverter.ToUInt16(identify, 106 * 2)
+        If (sectorInfo And &HD000) = &H5000 Then
+            Return CUShort(CULng(BitConverter.ToUInt32(identify, 117 * 2)) * 2UL)
+        End If
+        Return 512US
+    End Function
+
+    Private Function ReadZoneReport(ByRef cdb As Byte(), length As Integer) As Byte()
+        If Not UseSat Then Return TapeUtils.SCSIReadParam(handle, cdb, length)
+        Dim sense As Byte() = Nothing
+        Dim data = ReadSatZoneReport(handle, cdb, length, sense)
+        If data Is Nothing Then Throw New IOException("ATA REPORT ZONES failed: " & TapeUtils.Byte2Hex(sense, True))
+        Return data
+    End Function
+
     Public Sub ReportZones(Optional ByVal opt As Byte = 0)
-        Dim data0 As Byte() = TapeUtils.SCSIReadParam(handle, {&H95, 0,
-                                                      0, 0, 0, 0, 0, 0, 0, 0,
-                                                      0, 0, 0, &H40,
-                                                      0, 0}, 64)
-        MaximumLBA = BigEndianConverter.ToUInt64(data0, 8)
-        Dim vpddata As Byte() = TapeUtils.SCSIReadParam(handle, {&H12, 1, &HB6, 0, &H40, 0}, 64)
-        Dim ZoneListLen As UInteger = BigEndianConverter.ToUInt32(data0, 0)
-        MaxZoneOpened = BigEndianConverter.ToUInt32(vpddata, 16)
-        Dim ZoneCount As UInteger = ZoneListLen \ 64UI
+        Dim headerCdb As Byte() = {&H95, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, &H40, 0, 0}
+        Dim data0 As Byte() = ReadZoneReport(headerCdb, 64)
+        MaximumLBA = ReadZoneUInt64(data0, 8)
+        If Not UseSat Then
+            Dim vpddata As Byte() = TapeUtils.SCSIReadParam(handle, {&H12, 1, &HB6, 0, &H40, 0}, 64)
+            MaxZoneOpened = BigEndianConverter.ToUInt32(vpddata, 16)
+        End If
+        Dim ZoneListLen As UInteger
+        Dim ZoneCount As UInteger
         Dim currLBA As ULong = 0
         ZoneList.Clear()
         ZoneLBAMap.Clear()
@@ -114,11 +231,12 @@ Public Class ZBCDeviceHelper
                                           CByte((CommandLengthLimit >> 8) And &HFF),
                                           CByte((CommandLengthLimit >> 0) And &HFF),
                                           CByte(&H80 Or opt), 0}
-            Dim data1 As Byte() = TapeUtils.SCSIReadParam(handle, cdb, CommandLengthLimit)
+            Dim data1 As Byte() = ReadZoneReport(cdb, CommandLengthLimit)
             RaiseEvent ReportSCSICDB(cdb)
             ZoneListLen = BigEndianConverter.ToUInt32(data1, 0)
             If ZoneListLen = 0 Then Exit While
-            ZoneCount = ZoneListLen \ 64UI
+            ZoneCount = Math.Min(ZoneListLen \ 64UI, CUInt((data1.Length - 64) \ 64))
+            If ZoneCount = 0 Then Exit While
             Dim readed As Zone = Nothing
             For i As Integer = 0 To CInt(ZoneCount - 1)
                 readed = New Zone(data1, 64 + 64 * i)
@@ -128,7 +246,11 @@ Public Class ZBCDeviceHelper
                 ZoneList.Add(readed)
                 ZoneLBAMap.Add(readed.ZoneStartLBA, readed)
             Next
-            If readed IsNot Nothing Then currLBA = readed.ZoneStartLBA + readed.ZoneLength
+            If readed IsNot Nothing Then
+                Dim nextLba As ULong = readed.ZoneStartLBA + readed.ZoneLength
+                If UseSat AndAlso (nextLba <= currLBA OrElse nextLba > MaximumLBA) Then Exit While
+                currLBA = nextLba
+            End If
             If ZoneListLen < data1.Length - 64 Then Exit While
         End While
         ZoneList.Sort(New Comparison(Of Zone)(Function(a As Zone, b As Zone) As Integer

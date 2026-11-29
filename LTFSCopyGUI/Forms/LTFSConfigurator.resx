@@ -3255,6 +3255,63 @@
   <data name="&gt;&gt;TabPageTest.ZOrder" xml:space="preserve">
     <value>4</value>
   </data>
+  <data name="RadioButtonSAT.AutoSize" type="System.Boolean, mscorlib">
+    <value>True</value>
+  </data>
+  <data name="RadioButtonSAT.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
+    <value>NoControl</value>
+  </data>
+  <data name="RadioButtonSAT.Location" type="System.Drawing.Point, System.Drawing">
+    <value>863, 9</value>
+  </data>
+  <data name="RadioButtonSAT.Size" type="System.Drawing.Size, System.Drawing">
+    <value>41, 16</value>
+  </data>
+  <data name="RadioButtonSAT.TabIndex" type="System.Int32, mscorlib">
+    <value>65</value>
+  </data>
+  <data name="RadioButtonSAT.Text" xml:space="preserve">
+    <value>SAT</value>
+  </data>
+  <data name="&gt;&gt;RadioButtonSAT.Name" xml:space="preserve">
+    <value>RadioButtonSAT</value>
+  </data>
+  <data name="&gt;&gt;RadioButtonSAT.Type" xml:space="preserve">
+    <value>System.Windows.Forms.RadioButton, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;RadioButtonSAT.Parent" xml:space="preserve">
+    <value>TabPageZBC</value>
+  </data>
+  <data name="&gt;&gt;RadioButtonSAT.ZOrder" xml:space="preserve">
+    <value>0</value>
+  </data>
+  <data name="RadioButtonSCSI.AutoSize" type="System.Boolean, mscorlib">
+    <value>True</value>
+  </data>
+  <data name="RadioButtonSCSI.Location" type="System.Drawing.Point, System.Drawing">
+    <value>815, 9</value>
+  </data>
+  <data name="RadioButtonSCSI.Size" type="System.Drawing.Size, System.Drawing">
+    <value>47, 16</value>
+  </data>
+  <data name="RadioButtonSCSI.TabIndex" type="System.Int32, mscorlib">
+    <value>64</value>
+  </data>
+  <data name="RadioButtonSCSI.Text" xml:space="preserve">
+    <value>SCSI</value>
+  </data>
+  <data name="&gt;&gt;RadioButtonSCSI.Name" xml:space="preserve">
+    <value>RadioButtonSCSI</value>
+  </data>
+  <data name="&gt;&gt;RadioButtonSCSI.Type" xml:space="preserve">
+    <value>System.Windows.Forms.RadioButton, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;RadioButtonSCSI.Parent" xml:space="preserve">
+    <value>TabPageZBC</value>
+  </data>
+  <data name="&gt;&gt;RadioButtonSCSI.ZOrder" xml:space="preserve">
+    <value>1</value>
+  </data>
   <data name="ButtonDiskCopy.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>
   </data>
@@ -3280,7 +3337,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonDiskCopy.ZOrder" xml:space="preserve">
-    <value>0</value>
+    <value>2</value>
   </data>
   <data name="ButtonZBCiSCSISvc.Anchor" type="System.Windows.Forms.AnchorStyles, System.Windows.Forms">
     <value>Top, Right</value>
@@ -3310,7 +3367,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonZBCiSCSISvc.ZOrder" xml:space="preserve">
-    <value>1</value>
+    <value>3</value>
   </data>
   <data name="ButtonResetAllZones.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>
@@ -3337,7 +3394,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonResetAllZones.ZOrder" xml:space="preserve">
-    <value>2</value>
+    <value>4</value>
   </data>
   <data name="ButtonRestoreLBA.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>
@@ -3364,7 +3421,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonRestoreLBA.ZOrder" xml:space="preserve">
-    <value>3</value>
+    <value>5</value>
   </data>
   <data name="ButtonDumpLBA.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>
@@ -3391,7 +3448,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonDumpLBA.ZOrder" xml:space="preserve">
-    <value>4</value>
+    <value>6</value>
   </data>
   <data name="Label1.AutoSize" type="System.Boolean, mscorlib">
     <value>True</value>
@@ -3421,7 +3478,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;Label1.ZOrder" xml:space="preserve">
-    <value>5</value>
+    <value>7</value>
   </data>
   <data name="ComboBoxReportOptions.Items" xml:space="preserve">
     <value>00h List all of the zones in the zoned block device.</value>
@@ -3469,7 +3526,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ComboBoxReportOptions.ZOrder" xml:space="preserve">
-    <value>6</value>
+    <value>8</value>
   </data>
   <data name="NumericUpDownWriteLBACount.Location" type="System.Drawing.Point, System.Drawing">
     <value>47, 33</value>
@@ -3490,7 +3547,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;NumericUpDownWriteLBACount.ZOrder" xml:space="preserve">
-    <value>7</value>
+    <value>9</value>
   </data>
   <data name="ButtonWriteRandom.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>
@@ -3517,7 +3574,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonWriteRandom.ZOrder" xml:space="preserve">
-    <value>8</value>
+    <value>10</value>
   </data>
   <data name="ButtonReportZone.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>
@@ -3544,7 +3601,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonReportZone.ZOrder" xml:space="preserve">
-    <value>9</value>
+    <value>11</value>
   </data>
   <data name="NumericUpDownSectorSize.Location" type="System.Drawing.Point, System.Drawing">
     <value>181, 6</value>
@@ -3565,7 +3622,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;NumericUpDownSectorSize.ZOrder" xml:space="preserve">
-    <value>10</value>
+    <value>12</value>
   </data>
   <data name="ButtonReadLBA.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>
@@ -3592,7 +3649,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonReadLBA.ZOrder" xml:space="preserve">
-    <value>11</value>
+    <value>13</value>
   </data>
   <data name="ButtonFinishZone.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>
@@ -3619,7 +3676,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonFinishZone.ZOrder" xml:space="preserve">
-    <value>12</value>
+    <value>14</value>
   </data>
   <data name="ButtonResetWritePointer.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>
@@ -3646,7 +3703,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonResetWritePointer.ZOrder" xml:space="preserve">
-    <value>13</value>
+    <value>15</value>
   </data>
   <data name="ButtonCloseZone.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>
@@ -3673,7 +3730,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonCloseZone.ZOrder" xml:space="preserve">
-    <value>14</value>
+    <value>16</value>
   </data>
   <data name="ButtonOpenZone.Location" type="System.Drawing.Point, System.Drawing">
     <value>410, 6</value>
@@ -3697,7 +3754,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonOpenZone.ZOrder" xml:space="preserve">
-    <value>15</value>
+    <value>17</value>
   </data>
   <data name="LabelLBA.AutoSize" type="System.Boolean, mscorlib">
     <value>True</value>
@@ -3724,7 +3781,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;LabelLBA.ZOrder" xml:space="preserve">
-    <value>16</value>
+    <value>18</value>
   </data>
   <data name="NumericUpDownLBA.Location" type="System.Drawing.Point, System.Drawing">
     <value>48, 6</value>
@@ -3745,7 +3802,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;NumericUpDownLBA.ZOrder" xml:space="preserve">
-    <value>17</value>
+    <value>19</value>
   </data>
   <data name="ButtonCloseAllZones.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>
@@ -3772,7 +3829,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonCloseAllZones.ZOrder" xml:space="preserve">
-    <value>18</value>
+    <value>20</value>
   </data>
   <data name="ButtonReportZones.Location" type="System.Drawing.Point, System.Drawing">
     <value>6, 59</value>
@@ -3796,7 +3853,7 @@
     <value>TabPageZBC</value>
   </data>
   <data name="&gt;&gt;ButtonReportZones.ZOrder" xml:space="preserve">
-    <value>19</value>
+    <value>21</value>
   </data>
   <data name="TabPageZBC.Location" type="System.Drawing.Point, System.Drawing">
     <value>4, 22</value>
@@ -3811,7 +3868,7 @@
     <value>5</value>
   </data>
   <data name="TabPageZBC.Text" xml:space="preserve">
-    <value>ZBC</value>
+    <value>ZoneDevice</value>
   </data>
   <data name="&gt;&gt;TabPageZBC.Name" xml:space="preserve">
     <value>TabPageZBC</value>

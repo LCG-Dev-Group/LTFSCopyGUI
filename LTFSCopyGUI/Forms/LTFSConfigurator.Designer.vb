@@ -190,6 +190,8 @@ Partial Class LTFSConfigurator
         Me.SaveFileDialog1 = New System.Windows.Forms.SaveFileDialog()
         Me.SaveFileDialog2 = New System.Windows.Forms.SaveFileDialog()
         Me.OpenFileDialog1 = New System.Windows.Forms.OpenFileDialog()
+        Me.RadioButtonSCSI = New System.Windows.Forms.RadioButton()
+        Me.RadioButtonSAT = New System.Windows.Forms.RadioButton()
         Me.ContextMenuStripRefreshDeviceList.SuspendLayout()
         Me.Panel1.SuspendLayout()
         Me.ContextMenuStripLTFSWriter.SuspendLayout()
@@ -1071,6 +1073,8 @@ Partial Class LTFSConfigurator
         '
         'TabPageZBC
         '
+        Me.TabPageZBC.Controls.Add(Me.RadioButtonSAT)
+        Me.TabPageZBC.Controls.Add(Me.RadioButtonSCSI)
         Me.TabPageZBC.Controls.Add(Me.ButtonDiskCopy)
         Me.TabPageZBC.Controls.Add(Me.ButtonZBCiSCSISvc)
         Me.TabPageZBC.Controls.Add(Me.ButtonResetAllZones)
@@ -1334,6 +1338,19 @@ Partial Class LTFSConfigurator
         Me.SaveFileDialog2.FileName = "Dump.bin"
         resources.ApplyResources(Me.SaveFileDialog2, "SaveFileDialog2")
         '
+        'RadioButtonSCSI
+        '
+        resources.ApplyResources(Me.RadioButtonSCSI, "RadioButtonSCSI")
+        Me.RadioButtonSCSI.Checked = True
+        Me.RadioButtonSCSI.Name = "RadioButtonSCSI"
+        Me.RadioButtonSCSI.UseVisualStyleBackColor = True
+        '
+        'RadioButtonSAT
+        '
+        resources.ApplyResources(Me.RadioButtonSAT, "RadioButtonSAT")
+        Me.RadioButtonSAT.Name = "RadioButtonSAT"
+        Me.RadioButtonSAT.UseVisualStyleBackColor = True
+        '
         'LTFSConfigurator
         '
         resources.ApplyResources(Me, "$this")
@@ -1564,4 +1581,6 @@ Partial Class LTFSConfigurator
     Friend WithEvents 复制ToolStripMenuItem As ToolStripMenuItem
     Friend WithEvents 粘贴ToolStripMenuItem As ToolStripMenuItem
     Friend WithEvents ButtonDiskCopy As Button
+    Friend WithEvents RadioButtonSAT As RadioButton
+    Friend WithEvents RadioButtonSCSI As RadioButton
 End Class

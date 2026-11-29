@@ -2791,42 +2791,85 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
         End If
     End Sub
 
+    Private Shared Function ReadZoneDeviceSectors(handle As IntPtr, cdb As Byte(), length As Integer,
+                                                  useSat As Boolean, ByRef data As Byte(), ByRef sense As Byte()) As Boolean
+        Dim commandSense As Byte() = Nothing
+        Dim captureSense As Func(Of Byte(), Boolean) = Function(value)
+                                                           commandSense = value
+                                                           Return True
+                                                       End Function
+        Dim succeeded As Boolean = True
+        If useSat Then
+            data = New Byte(length - 1) {}
+            succeeded = TapeUtils.SendSCSICommand(handle, cdb, data, 1, captureSense, 30)
+        Else
+            data = TapeUtils.SCSIReadParam(handle, cdb, length, captureSense, 30)
+        End If
+        sense = If(commandSense, New Byte(63) {})
+        Return Not useSat OrElse ZBCDeviceHelper.SatCommandSucceeded(succeeded, sense)
+    End Function
+
+    Private Function ValidateSatSectorSize() As Boolean
+        Dim sectorSize As Decimal = NumericUpDownSectorSize.Value
+        If sectorSize >= 512D AndAlso sectorSize <= 524288D AndAlso sectorSize Mod 512D = 0D Then Return True
+        MessageBox.Show("Enter a valid ATA logical sector size in bytes.", My.Resources.ResText_Warning)
+        Return False
+    End Function
+
+    Private Function ValidateSatLbaRange(startLba As Decimal, Optional sectorCount As Decimal = 1D) As Boolean
+        If startLba >= 0D AndAlso startLba <= 281474976710655D AndAlso
+            sectorCount <= 281474976710656D - startLba Then Return True
+        MessageBox.Show("The requested range exceeds the ATA 48-bit LBA limit.", My.Resources.ResText_Warning)
+        Return False
+    End Function
+
+    Private Shared Function GetZoneDeviceSectorLength(handle As IntPtr, useSat As Boolean) As UShort
+        If useSat Then Return ZBCDeviceHelper.GetSatSectorLength(handle)
+        Dim formatPage As Byte() = TapeUtils.ModeSense(handle, 3)
+        Return CUShort(BigEndianConverter.ToUInt16(formatPage, 12))
+    End Function
+
     Private Sub ButtonReportZones_Click(sender As Object, e As EventArgs) Handles ButtonReportZones.Click
+        Dim useSat As Boolean = RadioButtonSAT.Checked AndAlso Not RadioButtonSCSI.Checked
         Enabled = False
         Dim opt As Byte = IOManager.HexStringToByteArray(ComboBoxReportOptions.Text.Substring(0, 2))(0)
         Task.Run(Sub()
                      Dim drvhandle As IntPtr
-                     TapeUtils.OpenTapeDrive(ConfTapeDrive, drvhandle)
-                     Dim disk As New ZBCDeviceHelper With {.handle = drvhandle}
-                     Dim MP03 As Byte() = TapeUtils.ModeSense(drvhandle, 3)
-                     disk.SectorLength = CUShort(BigEndianConverter.ToUInt16(MP03, 12))
-                     Invoke(Sub() NumericUpDownSectorSize.Value = If(disk.SectorLength > 0, disk.SectorLength, NumericUpDownSectorSize.Value))
-                     disk.ReportZones(opt)
-                     Dim output As New StringBuilder
-                     output.AppendLine($"     #  ZONE_TYPE    ZONE_CONDITION    START_LBA    END_LBA   WP_LBA   WP_VALIDITY  SEQ    RESET ")
-                     For i As Integer = 0 To disk.ZoneList.Count - 1
-                         With disk.ZoneList(i)
-                             output.AppendLine($"{i.ToString().PadLeft(6)}{ _
-                            .ZoneType.ToString().PadLeft(13)}{ _
-                            .ZoneCondition.ToString().PadLeft(18)}{ _
-                            .ZoneStartLBA.ToString().PadLeft(11)}{ _
-                            .ZoneEndLBA.ToString().PadLeft(11)}{ _
-                            .ZoneWritePointerLBA.ToString().PadLeft(11)}{ _
-                            If(.WRITER_POINTER_LBA_INVALID, " WP_Invalid", " WP_Valid  ")}{ _
-                            If(.NON_SEQ, " NON_SEQ ", "   SEQ   ")}{ _
-                            If(.RESET, " RESET ", "       ")}")
-                         End With
-                     Next
-                     TapeUtils.CloseTapeDrive(drvhandle)
-                     Invoke(Sub()
-                                TextBoxDebugOutput.Text = output.ToString()
-                                Enabled = True
-                            End Sub)
+                     Try
+                         TapeUtils.OpenTapeDrive(ConfTapeDrive, drvhandle)
+                         Dim disk As New ZBCDeviceHelper With {.handle = drvhandle, .UseSat = useSat}
+                         disk.SectorLength = GetZoneDeviceSectorLength(drvhandle, useSat)
+                         Invoke(Sub() NumericUpDownSectorSize.Value = If(disk.SectorLength > 0, disk.SectorLength, NumericUpDownSectorSize.Value))
+                         disk.ReportZones(opt)
+                         Dim output As New StringBuilder
+                         output.AppendLine($"     #  ZONE_TYPE    ZONE_CONDITION    START_LBA    END_LBA   WP_LBA   WP_VALIDITY  SEQ    RESET ")
+                         For i As Integer = 0 To disk.ZoneList.Count - 1
+                             With disk.ZoneList(i)
+                                 output.AppendLine($"{i.ToString().PadLeft(6)}{ _
+                                .ZoneType.ToString().PadLeft(13)}{ _
+                                .ZoneCondition.ToString().PadLeft(18)}{ _
+                                .ZoneStartLBA.ToString().PadLeft(11)}{ _
+                                .ZoneEndLBA.ToString().PadLeft(11)}{ _
+                                .ZoneWritePointerLBA.ToString().PadLeft(11)}{ _
+                                If(.WRITER_POINTER_LBA_INVALID, " WP_Invalid", " WP_Valid  ")}{ _
+                                If(.NON_SEQ, " NON_SEQ ", "   SEQ   ")}{ _
+                                If(.RESET, " RESET ", "       ")}")
+                             End With
+                         Next
+                         Invoke(Sub() TextBoxDebugOutput.Text = output.ToString())
+
+                     Catch ex As Exception
+                         Invoke(Sub() TextBoxDebugOutput.Text = ex.Message)
+                     Finally
+                         If drvhandle <> IntPtr.Zero Then TapeUtils.CloseTapeDrive(drvhandle)
+                         Invoke(Sub() Enabled = True)
+                     End Try
                  End Sub)
 
     End Sub
 
     Private Sub ButtonCloseAllZones_Click(sender As Object, e As EventArgs) Handles ButtonCloseAllZones.Click
+        Dim useSat As Boolean = RadioButtonSAT.Checked AndAlso Not RadioButtonSCSI.Checked
         Enabled = False
         Task.Run(Sub()
                      Dim senseData(63) As Byte
@@ -2835,7 +2878,8 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                      Dim handle As IntPtr
                      SyncLock TapeUtils.GetSCSIOperationLock(ConfTapeDrive)
                          TapeUtils.OpenTapeDrive(ConfTapeDrive, handle)
-                         TapeUtils.TapeSCSIIOCtlUnmanaged(handle, cdb, data, 0, 1, 30, senseData)
+                         If useSat Then cdb = ZBCDeviceHelper.BuildSatZoneOut(cdb)
+                         TapeUtils.TapeSCSIIOCtlUnmanaged(handle, cdb, data, 0, If(useSat, CByte(2), CByte(1)), 30, senseData)
                          TapeUtils.CloseTapeDrive(handle)
                      End SyncLock
                      Marshal.FreeHGlobal(data)
@@ -2846,6 +2890,9 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
     End Sub
 
     Private Sub ButtonReadLBA_Click(sender As Object, e As EventArgs) Handles ButtonReadLBA.Click
+        Dim useSat As Boolean = RadioButtonSAT.Checked AndAlso Not RadioButtonSCSI.Checked
+        If useSat AndAlso Not ValidateSatSectorSize() Then Exit Sub
+        If useSat AndAlso Not ValidateSatLbaRange(NumericUpDownLBA.Value) Then Exit Sub
         Enabled = False
         Dim StartLBA As ULong = CULng(NumericUpDownLBA.Value)
         Dim sectorSize As Integer = CInt(NumericUpDownSectorSize.Value)
@@ -2862,10 +2909,8 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                      Dim handle As IntPtr
                      SyncLock TapeUtils.GetSCSIOperationLock(ConfTapeDrive)
                          TapeUtils.OpenTapeDrive(ConfTapeDrive, handle)
-                         result = TapeUtils.SCSIReadParam(handle, cdb, sectorSize, Function(s As Byte()) As Boolean
-                                                                                       senseData = s
-                                                                                       Return True
-                                                                                   End Function, 30)
+                         If useSat Then cdb = ZBCDeviceHelper.BuildSatReadWrite(StartLBA, 1, sectorSize, True)
+                         If Not ReadZoneDeviceSectors(handle, cdb, sectorSize, useSat, result, senseData) Then result = Nothing
                          TapeUtils.CloseTapeDrive(handle)
                      End SyncLock
                      Marshal.FreeHGlobal(data)
@@ -2875,6 +2920,8 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
     End Sub
 
     Private Sub ButtonReportZone_Click(sender As Object, e As EventArgs) Handles ButtonReportZone.Click
+        Dim useSat As Boolean = RadioButtonSAT.Checked AndAlso Not RadioButtonSCSI.Checked
+        If useSat AndAlso Not ValidateSatLbaRange(NumericUpDownLBA.Value) Then Exit Sub
         Dim StartLBA As ULong = CULng(NumericUpDownLBA.Value)
         Enabled = False
         Dim LBA As ULong = CULng(NumericUpDownLBA.Value)
@@ -2892,10 +2939,21 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                              CByte(CLng((StartLBA >> 8)) And &HFF),
                              CByte(CLng((StartLBA >> 0)) And &HFF),
                              0, 0, 0, 128, &H80, 0}
-                     Dim data1 As Byte() = TapeUtils.SCSIReadParam(drvhandle, cdb, 128, Function(s As Byte()) As Boolean
-                                                                                            senseData = s
-                                                                                            Return True
-                                                                                        End Function, 60)
+                     Dim data1 As Byte()
+                     If useSat Then
+                         data1 = ZBCDeviceHelper.ReadSatZoneReport(drvhandle, cdb, 128, senseData)
+                     Else
+                         data1 = TapeUtils.SCSIReadParam(drvhandle, cdb, 128, Function(s As Byte()) As Boolean
+                                                                                  senseData = s
+                                                                                  Return True
+                                                                              End Function, 60)
+                     End If
+                     If useSat AndAlso (data1 Is Nothing OrElse BigEndianConverter.ToUInt32(data1, 0) < 64UI) Then
+                         TapeUtils.CloseTapeDrive(drvhandle)
+                         PrintCommandResult(cdb, data1, senseData)
+                         Invoke(Sub() Enabled = True)
+                         Return
+                     End If
                      Dim readed As New ZBCDeviceHelper.Zone(data1, 64)
                      Dim output As New StringBuilder
                      output.AppendLine($"     #  ZONE_TYPE    ZONE_CONDITION    START_LBA    END_LBA   WP_LBA   WP_VALIDITY  SEQ    RESET ")
@@ -2923,6 +2981,8 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
     End Sub
 
     Private Sub ButtonOpenZone_Click(sender As Object, e As EventArgs) Handles ButtonOpenZone.Click
+        Dim useSat As Boolean = RadioButtonSAT.Checked AndAlso Not RadioButtonSCSI.Checked
+        If useSat AndAlso Not ValidateSatLbaRange(NumericUpDownLBA.Value) Then Exit Sub
         Enabled = False
         Dim LBA As ULong = CULng(NumericUpDownLBA.Value)
         Task.Run(Sub()
@@ -2941,7 +3001,8 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                      Dim handle As IntPtr
                      SyncLock TapeUtils.GetSCSIOperationLock(ConfTapeDrive)
                          TapeUtils.OpenTapeDrive(ConfTapeDrive, handle)
-                         TapeUtils.TapeSCSIIOCtlUnmanaged(handle, cdb, data, 0, 1, 30, senseData)
+                         If useSat Then cdb = ZBCDeviceHelper.BuildSatZoneOut(cdb)
+                         TapeUtils.TapeSCSIIOCtlUnmanaged(handle, cdb, data, 0, If(useSat, CByte(2), CByte(1)), 30, senseData)
                          TapeUtils.CloseTapeDrive(handle)
                      End SyncLock
                      Marshal.FreeHGlobal(data)
@@ -2952,6 +3013,8 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
     End Sub
 
     Private Sub ButtonCloseZone_Click(sender As Object, e As EventArgs) Handles ButtonCloseZone.Click
+        Dim useSat As Boolean = RadioButtonSAT.Checked AndAlso Not RadioButtonSCSI.Checked
+        If useSat AndAlso Not ValidateSatLbaRange(NumericUpDownLBA.Value) Then Exit Sub
         Enabled = False
         Dim LBA As ULong = CULng(NumericUpDownLBA.Value)
         Task.Run(Sub()
@@ -2970,7 +3033,8 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                      Dim handle As IntPtr
                      SyncLock TapeUtils.GetSCSIOperationLock(ConfTapeDrive)
                          TapeUtils.OpenTapeDrive(ConfTapeDrive, handle)
-                         TapeUtils.TapeSCSIIOCtlUnmanaged(handle, cdb, data, 0, 1, 30, senseData)
+                         If useSat Then cdb = ZBCDeviceHelper.BuildSatZoneOut(cdb)
+                         TapeUtils.TapeSCSIIOCtlUnmanaged(handle, cdb, data, 0, If(useSat, CByte(2), CByte(1)), 30, senseData)
                          TapeUtils.CloseTapeDrive(handle)
                      End SyncLock
                      Marshal.FreeHGlobal(data)
@@ -2981,6 +3045,8 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
     End Sub
 
     Private Sub ButtonFinishZone_Click(sender As Object, e As EventArgs) Handles ButtonFinishZone.Click
+        Dim useSat As Boolean = RadioButtonSAT.Checked AndAlso Not RadioButtonSCSI.Checked
+        If useSat AndAlso Not ValidateSatLbaRange(NumericUpDownLBA.Value) Then Exit Sub
         Enabled = False
         Dim LBA As ULong = CULng(NumericUpDownLBA.Value)
         Task.Run(Sub()
@@ -2999,7 +3065,8 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                      Dim handle As IntPtr
                      SyncLock TapeUtils.GetSCSIOperationLock(ConfTapeDrive)
                          TapeUtils.OpenTapeDrive(ConfTapeDrive, handle)
-                         TapeUtils.TapeSCSIIOCtlUnmanaged(handle, cdb, data, 0, 1, 30, senseData)
+                         If useSat Then cdb = ZBCDeviceHelper.BuildSatZoneOut(cdb)
+                         TapeUtils.TapeSCSIIOCtlUnmanaged(handle, cdb, data, 0, If(useSat, CByte(2), CByte(1)), 30, senseData)
                          TapeUtils.CloseTapeDrive(handle)
                      End SyncLock
                      Marshal.FreeHGlobal(data)
@@ -3010,6 +3077,8 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
     End Sub
 
     Private Sub ButtonResetWritePointer_Click(sender As Object, e As EventArgs) Handles ButtonResetWritePointer.Click
+        Dim useSat As Boolean = RadioButtonSAT.Checked AndAlso Not RadioButtonSCSI.Checked
+        If useSat AndAlso Not ValidateSatLbaRange(NumericUpDownLBA.Value) Then Exit Sub
         Enabled = False
         Dim LBA As ULong = CULng(NumericUpDownLBA.Value)
         Task.Run(Sub()
@@ -3028,7 +3097,8 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                      Dim handle As IntPtr
                      SyncLock TapeUtils.GetSCSIOperationLock(ConfTapeDrive)
                          TapeUtils.OpenTapeDrive(ConfTapeDrive, handle)
-                         TapeUtils.TapeSCSIIOCtlUnmanaged(handle, cdb, data, 0, 1, 30, senseData)
+                         If useSat Then cdb = ZBCDeviceHelper.BuildSatZoneOut(cdb)
+                         TapeUtils.TapeSCSIIOCtlUnmanaged(handle, cdb, data, 0, If(useSat, CByte(2), CByte(1)), 30, senseData)
                          TapeUtils.CloseTapeDrive(handle)
                      End SyncLock
                      Marshal.FreeHGlobal(data)
@@ -3039,42 +3109,59 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
     End Sub
 
     Private Sub ButtonWriteRandom_Click(sender As Object, e As EventArgs) Handles ButtonWriteRandom.Click
-        Enabled = False
+        Dim useSat As Boolean = RadioButtonSAT.Checked AndAlso Not RadioButtonSCSI.Checked
+        If useSat AndAlso Not ValidateSatSectorSize() Then Exit Sub
+
         Dim LBA As ULong = CULng(NumericUpDownLBA.Value)
         Dim sectorSize As Integer = CInt(NumericUpDownSectorSize.Value)
-        Dim count As Integer = CInt(NumericUpDownWriteLBACount.Value)
+        Dim count As ULong = CULng(NumericUpDownWriteLBACount.Value)
+        Dim sectorsPerCommand As Integer = If(useSat AndAlso sectorSize = 512, 8, 1)
+        ' The final command writes the padding sectors as well.
+        Dim paddedCount As Decimal = Decimal.Ceiling(CDec(count) / sectorsPerCommand) * sectorsPerCommand
+        If useSat AndAlso Not ValidateSatLbaRange(LBA, paddedCount) Then Exit Sub
+
+        Enabled = False
         Task.Run(Sub()
                      Dim senseData(63) As Byte
-                     Dim toSend(sectorSize - 1) As Byte
+                     Dim toSend(sectorSize * sectorsPerCommand - 1) As Byte
                      Dim drvhandle As IntPtr
                      TapeUtils.OpenTapeDrive(ConfTapeDrive, drvhandle)
                      Dim cdb As Byte() = Array.Empty(Of Byte)()
                      Dim r As New Random
-                     For i As Integer = 1 To count
+                     Dim batchSize As ULong = CULng(sectorsPerCommand)
+                     For sectorOffset As ULong = 0UL To count - 1UL Step batchSize
+                         Dim currentLBA As ULong = LBA + sectorOffset
+                         Dim dataBytes As Integer = CInt(Math.Min(batchSize, count - sectorOffset)) * sectorSize
                          r.NextBytes(toSend)
-                         cdb = {&H2A, 0,
-                                          CByte((CLng((LBA + i - 1)) >> 24) And &HFF),
-                                          CByte((CLng((LBA + i - 1)) >> 16) And &HFF),
-                                          CByte((CLng((LBA + i - 1)) >> 8) And &HFF),
-                                          CByte((CLng((LBA + i - 1)) >> 0) And &HFF),
-                                          0, 0, 1, 0}
+                         Array.Clear(toSend, dataBytes, toSend.Length - dataBytes)
 
-                         TapeUtils.SendSCSICommand(drvhandle, cdb, toSend, 0, Function(s As Byte()) As Boolean
-                                                                                  senseData = s
-                                                                                  Return True
-                                                                              End Function)
+                         If useSat Then
+                             cdb = ZBCDeviceHelper.BuildSatReadWrite(currentLBA, sectorsPerCommand, sectorSize, False)
+                         Else
+                             cdb = {&H2A, 0,
+                                    CByte((currentLBA >> 24) And &HFFUL),
+                                    CByte((currentLBA >> 16) And &HFFUL),
+                                    CByte((currentLBA >> 8) And &HFFUL),
+                                    CByte(currentLBA And &HFFUL),
+                                    0, 0, 1, 0}
+                         End If
+                         Dim succeeded = TapeUtils.SendSCSICommand(drvhandle, cdb, toSend, 0, Function(s As Byte()) As Boolean
+                                                                                                  senseData = s
+                                                                                                  Return True
+                                                                                              End Function)
+                         If useSat AndAlso Not ZBCDeviceHelper.SatCommandSucceeded(succeeded, senseData) Then Exit For
                      Next
                      TapeUtils.CloseTapeDrive(drvhandle)
-
 
                      PrintCommandResult(cdb, toSend, senseData)
                      Invoke(Sub() Enabled = True)
                  End Sub)
-
-
     End Sub
 
     Private Sub ButtonDumpLBA_Click(sender As Object, e As EventArgs) Handles ButtonDumpLBA.Click
+        Dim useSat As Boolean = RadioButtonSAT.Checked AndAlso Not RadioButtonSCSI.Checked
+        If useSat AndAlso Not ValidateSatSectorSize() Then Exit Sub
+        If useSat AndAlso Not ValidateSatLbaRange(NumericUpDownLBA.Value, NumericUpDownWriteLBACount.Value) Then Exit Sub
         If SaveFileDialog2.ShowDialog() = DialogResult.OK Then
             Enabled = False
             Dim LBA As ULong = CULng(NumericUpDownLBA.Value)
@@ -3105,7 +3192,7 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                                      readsize = CULng((LBA + count - i) * sectorSize)
                                  End If
 
-                                 Dim result As Byte() = ArrayPool(Of Byte).Shared.Rent(CInt(readsize))
+                                 Dim result As Byte() = Nothing
                                  Dim cdb As Byte() = {&H28, 0,
                                         CByte(CLng((i >> 24)) And &HFF),
                                         CByte(CLng((i >> 16)) And &HFF),
@@ -3114,13 +3201,11 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                                         0,
                                         CByte((batch >> 8) And &HFF),
                                         CByte((batch >> 0) And &HFF), 0}
+                                 If useSat Then cdb = ZBCDeviceHelper.BuildSatReadWrite(i, CInt(readsize \ CULng(sectorSize)), sectorSize, True)
                                  Dim readsucc As Boolean = False
                                  While Not readsucc
-                                     result = TapeUtils.SCSIReadParam(handle, cdb, CInt(readsize), Function(s As Byte()) As Boolean
-                                                                                                       senseData = s
-                                                                                                       Return True
-                                                                                                   End Function, 30)
-                                     If (senseData(2) And &HF) <> 0 Then
+                                     If Not ReadZoneDeviceSectors(handle, cdb, CInt(readsize), useSat, result, senseData) OrElse
+                                         (Not useSat AndAlso (senseData(2) And &HF) <> 0) Then
                                          progmsg = $"sense err {TapeUtils.Byte2Hex(senseData, True)}{vbCrLf}"
                                          Try
                                              Throw New Exception("SCSI sense error")
@@ -3142,7 +3227,7 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                                      End If
                                  End While
                                  progmsg = $"LBA {LBA}>{i}>{LBA + count - 1}"
-                                 Await WriteAndFree(fs, result, 0, CInt(readsize), ArrayPool(Of Byte).Shared)
+                                 Await fs.WriteAsync(result, 0, CInt(readsize))
                              Next
                              progmsg = $"LBA {LBA}>{LBA + count - 1}>{LBA + count - 1}"
                              TapeUtils.CloseTapeDrive(handle)
@@ -3158,14 +3243,23 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
     End Function
 
     Private Sub ButtonRestoreLBA_Click(sender As Object, e As EventArgs) Handles ButtonRestoreLBA.Click
+        Dim useSat As Boolean = RadioButtonSAT.Checked AndAlso Not RadioButtonSCSI.Checked
+        If useSat AndAlso Not ValidateSatSectorSize() Then Exit Sub
+        If useSat AndAlso Not ValidateSatLbaRange(NumericUpDownLBA.Value) Then Exit Sub
         If OpenFileDialog1.ShowDialog = DialogResult.OK Then
-            Enabled = False
             Dim LBA As ULong = CULng(NumericUpDownLBA.Value)
             Dim sectorSize As Integer = CInt(NumericUpDownSectorSize.Value)
             Dim blocklim As Integer = 524288
             Dim batch As Integer = blocklim \ sectorSize
             blocklim = batch * sectorSize
-            Dim count As Integer = 0
+            Dim imageLength As Long = New FileInfo(OpenFileDialog1.FileName).Length
+            Dim count As ULong = CULng(imageLength \ sectorSize) + If(imageLength Mod sectorSize = 0, 0UL, 1UL)
+            If count = 0 OrElse (useSat AndAlso Not ValidateSatLbaRange(LBA, count)) Then Exit Sub
+            If Not useSat AndAlso (LBA > UInteger.MaxValue OrElse count > &H100000000UL - LBA) Then
+                MessageBox.Show("The requested range exceeds the SCSI WRITE(10) LBA limit.", My.Resources.ResText_Warning)
+                Exit Sub
+            End If
+            Enabled = False
             Dim progmsg As String = ""
             Dim fin As Boolean = False
             Task.Run(Sub()
@@ -3188,8 +3282,13 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                                  Dim currentLBA As ULong = i
                                  Dim writeData As Byte() = ArrayPool(Of Byte).Shared.Rent(blocklim)
                                  Dim readsize As ULong = CULng(fs.Read(writeData, 0, blocklim))
+                                 If readsize = 0 Then
+                                     ArrayPool(Of Byte).Shared.Return(writeData)
+                                     Exit For
+                                 End If
                                  writeLBACount = CInt(Math.Ceiling(readsize / sectorSize))
                                  Dim writeSize As Integer = writeLBACount * sectorSize
+                                 Array.Clear(writeData, CInt(readsize), writeSize - CInt(readsize))
                                  Dim cdb As Byte() = {&H2A, 0,
                                         CByte(CLng((i >> 24)) And &HFF),
                                         CByte(CLng((i >> 16)) And &HFF),
@@ -3198,13 +3297,15 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                                         0,
                                         CByte((writeLBACount >> 8) And &HFF),
                                         CByte((writeLBACount >> 0) And &HFF), 0}
+                                 If useSat Then cdb = ZBCDeviceHelper.BuildSatReadWrite(i, writeLBACount, sectorSize, False)
                                  Dim writesucc As Boolean = False
                                  Await Task.Run(Sub()
                                                     While Not writesucc
-                                                        If Not TapeUtils.SendSCSICommand(handle, cdb, writeData, writeSize, 0, Function(s As Byte()) As Boolean
-                                                                                                                                   senseData = s
-                                                                                                                                   Return True
-                                                                                                                               End Function, 30) Then
+                                                        Dim writeSucceeded = TapeUtils.SendSCSICommand(handle, cdb, writeData, writeSize, 0, Function(s As Byte()) As Boolean
+                                                                                                                                                 senseData = s
+                                                                                                                                                 Return True
+                                                                                                                                             End Function, 30)
+                                                        If Not writeSucceeded OrElse (useSat AndAlso Not ZBCDeviceHelper.SatCommandSucceeded(writeSucceeded, senseData)) Then
                                                             Dim ErrCode As Integer = TapeUtils.LastWin32Error
                                                             Dim win32ex As New Win32Exception(ErrCode)
                                                             Select Case MessageBox.Show($"WinError{vbCrLf}Code: 0x{ErrCode.ToString("X8")}h{vbCrLf}{win32ex.Message}",
@@ -3224,7 +3325,7 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                                                                     writesucc = True
                                                                     Exit While
                                                             End Select
-                                                        ElseIf (senseData(2) And &HF) <> 0 Then
+                                                        ElseIf Not useSat AndAlso (senseData(2) And &HF) <> 0 Then
                                                             progmsg = $"sense err {TapeUtils.Byte2Hex(senseData, True)}{vbCrLf}"
                                                             Try
                                                                 Throw New Exception("SCSI sense error")
@@ -3247,11 +3348,11 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                                                         End If
                                                     End While
                                                     ArrayPool(Of Byte).Shared.Return(writeData)
-                                                    progmsg = $"LBA {LBA}>{currentLBA}>{LBA + writeLBACount - 1}"
+                                                    progmsg = $"LBA {LBA}>{currentLBA}>{LBA + count - 1}"
                                                 End Sub)
 
                              Next
-                             progmsg = $"LBA {LBA}>{LBA + writeLBACount - 1}>{LBA + writeLBACount - 1}"
+                             progmsg = $"LBA {LBA}>{LBA + count - 1}>{LBA + count - 1}"
                              TapeUtils.CloseTapeDrive(handle)
                          End Using
                          fin = True
@@ -3533,6 +3634,7 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
     End Sub
 
     Private Sub ButtonResetAllZones_Click(sender As Object, e As EventArgs) Handles ButtonResetAllZones.Click
+        Dim useSat As Boolean = RadioButtonSAT.Checked AndAlso Not RadioButtonSCSI.Checked
         If MessageBox.Show(My.Resources.ResText_DataLossWarning, My.Resources.ResText_Warning, MessageBoxButtons.OKCancel) = DialogResult.Cancel Then Exit Sub
         Enabled = False
         TextBoxDebugOutput.Text = $"     #  ZONE_TYPE    ZONE_CONDITION    START_LBA    END_LBA   WP_LBA   WP_VALIDITY  SEQ    RESET "
@@ -3542,50 +3644,56 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                      Dim handle As IntPtr
                      Dim cdb As Byte()
                      SyncLock TapeUtils.GetSCSIOperationLock(ConfTapeDrive)
-                         TapeUtils.OpenTapeDrive(ConfTapeDrive, handle)
-                         Dim disk As New ZBCDeviceHelper With {.handle = handle}
-                         Dim MP03 As Byte() = TapeUtils.ModeSense(handle, 3)
-                         disk.SectorLength = CUShort(BigEndianConverter.ToUInt16(MP03, 12))
-                         Invoke(Sub() NumericUpDownSectorSize.Value = If(disk.SectorLength > 0, disk.SectorLength, NumericUpDownSectorSize.Value))
-                         disk.ReportZones(0)
-                         For i As Integer = 0 To disk.ZoneList.Count - 1
-                             Dim zone = disk.ZoneList(i)
-                             If zone.ZoneCondition = ZBCDeviceHelper.Zone.ZoneConditionDef.NOT_WRITE_POINTER Then Continue For
-                             If zone.ZoneCondition = ZBCDeviceHelper.Zone.ZoneConditionDef.EMPTY Then Continue For
-                             Dim LBA = zone.ZoneStartLBA
-                             Dim zoneIndex = i
-                             Invoke(Sub()
-                                        With zone
-                                            TextBoxDebugOutput.AppendText($"{vbCrLf}{zoneIndex.ToString().PadLeft(6)}{ _
-                                                .ZoneType.ToString().PadLeft(13)}{ _
-                                                .ZoneCondition.ToString().PadLeft(18)}{ _
-                                                .ZoneStartLBA.ToString().PadLeft(11)}{ _
-                                                .ZoneEndLBA.ToString().PadLeft(11)}{ _
-                                                .ZoneWritePointerLBA.ToString().PadLeft(11)}{ _
-                                                If(.WRITER_POINTER_LBA_INVALID, " WP_Invalid", " WP_Valid  ")}{ _
-                                                If(.NON_SEQ, " NON_SEQ ", "   SEQ   ")}{ _
-                                                If(.RESET, " RESET ", "       ")}")
-                                        End With
-                                    End Sub)
-                             cdb = {&H94, &H4,
-                                    CByte(CLng((LBA >> 56)) And &HFF),
-                                    CByte(CLng((LBA >> 48)) And &HFF),
-                                    CByte(CLng((LBA >> 40)) And &HFF),
-                                    CByte(CLng((LBA >> 32)) And &HFF),
-                                    CByte(CLng((LBA >> 24)) And &HFF),
-                                    CByte(CLng((LBA >> 16)) And &HFF),
-                                    CByte(CLng((LBA >> 8)) And &HFF),
-                                    CByte(CLng((LBA >> 0)) And &HFF),
-                                    0, 0, 0, 0, 0, 0}
-                             TapeUtils.TapeSCSIIOCtlUnmanaged(handle, cdb, data, 0, 1, 30, senseData)
-                         Next
-                         TapeUtils.CloseTapeDrive(handle)
+                         Try
+                             TapeUtils.OpenTapeDrive(ConfTapeDrive, handle)
+                             Dim disk As New ZBCDeviceHelper With {.handle = handle, .UseSat = useSat}
+                             disk.SectorLength = GetZoneDeviceSectorLength(handle, useSat)
+                             Invoke(Sub() NumericUpDownSectorSize.Value = If(disk.SectorLength > 0, disk.SectorLength, NumericUpDownSectorSize.Value))
+                             disk.ReportZones(0)
+                             For i As Integer = 0 To disk.ZoneList.Count - 1
+                                 Dim zone = disk.ZoneList(i)
+                                 If zone.ZoneCondition = ZBCDeviceHelper.Zone.ZoneConditionDef.NOT_WRITE_POINTER Then Continue For
+                                 If zone.ZoneCondition = ZBCDeviceHelper.Zone.ZoneConditionDef.EMPTY Then Continue For
+                                 Dim LBA = zone.ZoneStartLBA
+                                 Dim zoneIndex = i
+                                 Invoke(Sub()
+                                            With zone
+                                                TextBoxDebugOutput.AppendText($"{vbCrLf}{zoneIndex.ToString().PadLeft(6)}{ _
+                                                    .ZoneType.ToString().PadLeft(13)}{ _
+                                                    .ZoneCondition.ToString().PadLeft(18)}{ _
+                                                    .ZoneStartLBA.ToString().PadLeft(11)}{ _
+                                                    .ZoneEndLBA.ToString().PadLeft(11)}{ _
+                                                    .ZoneWritePointerLBA.ToString().PadLeft(11)}{ _
+                                                    If(.WRITER_POINTER_LBA_INVALID, " WP_Invalid", " WP_Valid  ")}{ _
+                                                    If(.NON_SEQ, " NON_SEQ ", "   SEQ   ")}{ _
+                                                    If(.RESET, " RESET ", "       ")}")
+                                            End With
+                                        End Sub)
+                                 cdb = {&H94, &H4,
+                                        CByte(CLng((LBA >> 56)) And &HFF),
+                                        CByte(CLng((LBA >> 48)) And &HFF),
+                                        CByte(CLng((LBA >> 40)) And &HFF),
+                                        CByte(CLng((LBA >> 32)) And &HFF),
+                                        CByte(CLng((LBA >> 24)) And &HFF),
+                                        CByte(CLng((LBA >> 16)) And &HFF),
+                                        CByte(CLng((LBA >> 8)) And &HFF),
+                                        CByte(CLng((LBA >> 0)) And &HFF),
+                                        0, 0, 0, 0, 0, 0}
+                                 If useSat Then cdb = ZBCDeviceHelper.BuildSatZoneOut(cdb)
+                                 Dim succeeded = TapeUtils.TapeSCSIIOCtlUnmanaged(handle, cdb, data, 0, If(useSat, CByte(2), CByte(1)), 30, senseData)
+                                 If useSat AndAlso Not ZBCDeviceHelper.SatCommandSucceeded(succeeded, senseData) Then
+                                     Throw New IOException($"ATA RESET WRITE POINTER failed at LBA {LBA}: {TapeUtils.Byte2Hex(senseData, True)}")
+                                 End If
+                             Next
+                             Invoke(Sub() TextBoxDebugOutput.AppendText($"{vbCrLf} ALL ZONES RESET"))
+                         Catch ex As Exception
+                             Invoke(Sub() TextBoxDebugOutput.AppendText(vbCrLf & ex.Message))
+                         Finally
+                             If handle <> IntPtr.Zero Then TapeUtils.CloseTapeDrive(handle)
+                             Marshal.FreeHGlobal(data)
+                         End Try
                      End SyncLock
-                     Marshal.FreeHGlobal(data)
-                     Invoke(Sub()
-                                TextBoxDebugOutput.AppendText($"{vbCrLf} ALL ZONES RESET")
-                                Enabled = True
-                            End Sub)
+                     Invoke(Sub() Enabled = True)
                  End Sub)
     End Sub
 
@@ -3753,6 +3861,8 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
     End Sub
 
     Private Sub ButtonDiskCopy_Click(sender As Object, e As EventArgs) Handles ButtonDiskCopy.Click
+        Dim useSat As Boolean = RadioButtonSAT.Checked AndAlso Not RadioButtonSCSI.Checked
+        If useSat AndAlso Not ValidateSatSectorSize() Then Exit Sub
         Enabled = False
         Dim LBA As Long = CLng(NumericUpDownLBA.Value)
         Dim sectorSize As Integer = CInt(NumericUpDownSectorSize.Value)
@@ -3773,7 +3883,7 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
         End If
         Dim srcStartLBA As Long = Long.Parse(inputText)
         Dim copyCount As Long = CLng(NumericUpDownWriteLBACount.Value)
-        If copyCount <= 0 Then
+        If copyCount <= 0 OrElse (useSat AndAlso Not ValidateSatLbaRange(LBA, copyCount)) Then
             Invoke(Sub() Enabled = True)
             Exit Sub
         End If
@@ -3862,13 +3972,15 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                                     0,
                                     CByte((writeLBACount >> 8) And &HFF),
                                     CByte((writeLBACount >> 0) And &HFF), 0}
+                         If useSat Then cdb = ZBCDeviceHelper.BuildSatReadWrite(CULng(i), writeLBACount, sectorSize, False)
                          Dim writesucc As Boolean = False
                          Await Task.Run(Sub()
                                             While Not writesucc
-                                                If Not TapeUtils.SendSCSICommand(handle, cdb, writeData, writeSize, 0, Function(s As Byte()) As Boolean
-                                                                                                                           senseData = s
-                                                                                                                           Return True
-                                                                                                                       End Function, 30) Then
+                                                Dim writeSucceeded = TapeUtils.SendSCSICommand(handle, cdb, writeData, writeSize, 0, Function(s As Byte()) As Boolean
+                                                                                                                                         senseData = s
+                                                                                                                                         Return True
+                                                                                                                                     End Function, 30)
+                                                If Not writeSucceeded OrElse (useSat AndAlso Not ZBCDeviceHelper.SatCommandSucceeded(writeSucceeded, senseData)) Then
                                                     Dim ErrCode As Integer = TapeUtils.LastWin32Error
                                                     Dim win32ex As New Win32Exception(ErrCode)
                                                     Select Case DisplayHelper.CountdownMessageBox.Show($"WRITE WinError{vbCrLf}Code: 0x{ErrCode.ToString("X8")}h{vbCrLf}{win32ex.Message}", My.Resources.ResText_Warning, 3)
@@ -3884,7 +3996,7 @@ DatasetResidue = {ts.CurrentSetResidueBytes}{vbCrLf}"
                                                             writesucc = True
                                                             Exit While
                                                     End Select
-                                                ElseIf (senseData(2) And &HF) <> 0 Then
+                                                ElseIf Not useSat AndAlso (senseData(2) And &HF) <> 0 Then
                                                     progmsg = $"WRITE sense err {TapeUtils.Byte2Hex(senseData, True)}{vbCrLf}"
                                                     Try
                                                         Throw New Exception("SCSI sense error")
