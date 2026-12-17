@@ -392,6 +392,7 @@
       <DesignTimeSharedInput>True</DesignTimeSharedInput>
     </Compile>
     <Compile Include="Core\Schema.vb" />
+    <Compile Include="Core\OxideLibrary.vb" />
     <Compile Include="Core\SchemaNative.vb" />
     <Compile Include="Core\SCSIDeviceLockManager.vb" />
     <Compile Include="Forms\SettingPanel.Designer.vb">
@@ -555,10 +556,12 @@
     <OxideCargoOutputDirectory Condition="'$(Configuration)' == 'Debug'">debug</OxideCargoOutputDirectory>
   </PropertyGroup>
   <Target Name="BuildOxideNative" AfterTargets="Build">
-    <Exec Command="cargo build --locked --target x86_64-pc-windows-msvc --profile $(OxideCargoProfile) --lib -p ltfscopy-oxide -p ltfs-shell-ipc --manifest-path &quot;$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\Cargo.toml&quot;" WorkingDirectory="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide" />
+    <Exec Command="cargo +nightly build -Z build-std=std,panic_abort --no-default-features --locked --target x86_64-win7-windows-msvc --profile $(OxideCargoProfile) --lib -p ltfscopy-oxide --manifest-path &quot;$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\Cargo.toml&quot;" WorkingDirectory="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide" />
+    <Exec Command="cargo +nightly build --locked --target x86_64-pc-windows-msvc --profile $(OxideCargoProfile) --lib -p ltfscopy-oxide -p ltfs-shell-ipc --manifest-path &quot;$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\Cargo.toml&quot;" WorkingDirectory="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\target\x86_64-pc-windows-msvc\$(OxideCargoOutputDirectory)\ltfs_shell_ipc.dll" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\target\x86_64-pc-windows-msvc\$(OxideCargoOutputDirectory)\ltfscopy_oxide.dll" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\target\x86_64-pc-windows-msvc\$(OxideCargoOutputDirectory)\ltfscopy_oxide.pdb" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="Exists('$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\target\x86_64-pc-windows-msvc\$(OxideCargoOutputDirectory)\ltfscopy_oxide.pdb')" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\target\x86_64-win7-windows-msvc\$(OxideCargoOutputDirectory)\ltfscopy_oxide.dll" DestinationFiles="$(TargetDir)ltfscopy_oxide_win7.dll" SkipUnchangedFiles="true" />
   </Target>
   <PropertyGroup>
     <PreBuildEvent>"$(ProjectDir)Build\BuildVersionPropagator.exe" "$(ProjectDir)Build\Build.vb"</PreBuildEvent>

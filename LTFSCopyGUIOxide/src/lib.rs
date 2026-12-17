@@ -1,6 +1,8 @@
 //! Unified native library exporting the FastReader and Schema C APIs.
 
+#[cfg(feature = "shell")]
 mod shell;
+#[cfg(feature = "shell")]
 pub use ltfs_shell_folder::{DllCanUnloadNow, DllGetClassObject};
 
 pub use ltfscopy_fastreader::{

@@ -35,7 +35,7 @@ Public Class LTFSWriter
             UnmountShell()
             Return
         End If
-        If _preparingShell OrElse (Not OfflineMode AndAlso ShellTransferBusy) Then
+        If Not ShellFolderMount.IsSupported OrElse _preparingShell OrElse (Not OfflineMode AndAlso ShellTransferBusy) Then
             Log.Information("Explorer mount skipped because the Writer is busy.")
             挂载到资源管理器ToolStripMenuItem.Checked = False
             Return
@@ -2301,6 +2301,7 @@ Public Class LTFSWriter
     <Category("LTFSWriter")>
     Public Property LoadComplete As Boolean = False
     Private Sub LTFSWriter_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        挂载到资源管理器ToolStripMenuItem.Visible = ShellFolderMount.IsSupported
         Dim scrH As Integer = Screen.GetWorkingArea(Me).Height
         If scrH - Top - Height <= 0 Then
             Height += scrH - Top - Height

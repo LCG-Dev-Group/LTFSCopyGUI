@@ -7,7 +7,6 @@ Imports System.Text
 Imports System.Threading
 
 Friend NotInheritable Class DirectTapeCopyNative
-    Friend Const DllName As String = "ltfscopy_oxide.dll"
     Friend Const BridgeAbiVersion As UInteger = 1UI
     Friend Const ResultOk As Integer = 0
     Friend Const ResultTimeout As Integer = 1
@@ -67,82 +66,82 @@ Friend NotInheritable Class DirectTapeCopyNative
                                                 partition As Byte,
                                                 block As ULong) As Integer
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_abi_version() As UInteger
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_abi_versionFn() As UInteger
+    Friend Shared ReadOnly lfr_bridge_abi_version As lfr_bridge_abi_versionFn = OxideLibrary.Bind(Of lfr_bridge_abi_versionFn)(NameOf(lfr_bridge_abi_version))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
-    Friend Shared Function lfr_bridge_create_consumer(name As String,
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Friend Delegate Function lfr_bridge_create_consumerFn(name As String,
                                                        nameLength As UInteger,
                                                        ByRef config As BridgeConfig,
                                                        ByRef output As IntPtr) As Integer
-    End Function
+    Friend Shared ReadOnly lfr_bridge_create_consumer As lfr_bridge_create_consumerFn = OxideLibrary.Bind(Of lfr_bridge_create_consumerFn)(NameOf(lfr_bridge_create_consumer))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
-    Friend Shared Function lfr_bridge_open_producer(name As String,
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Friend Delegate Function lfr_bridge_open_producerFn(name As String,
                                                      nameLength As UInteger,
                                                      ByRef output As IntPtr) As Integer
-    End Function
+    Friend Shared ReadOnly lfr_bridge_open_producer As lfr_bridge_open_producerFn = OxideLibrary.Bind(Of lfr_bridge_open_producerFn)(NameOf(lfr_bridge_open_producer))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_buffered_bytes(context As IntPtr) As ULong
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_buffered_bytesFn(context As IntPtr) As ULong
+    Friend Shared ReadOnly lfr_bridge_buffered_bytes As lfr_bridge_buffered_bytesFn = OxideLibrary.Bind(Of lfr_bridge_buffered_bytesFn)(NameOf(lfr_bridge_buffered_bytes))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_buffer_capacity(context As IntPtr) As ULong
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_buffer_capacityFn(context As IntPtr) As ULong
+    Friend Shared ReadOnly lfr_bridge_buffer_capacity As lfr_bridge_buffer_capacityFn = OxideLibrary.Bind(Of lfr_bridge_buffer_capacityFn)(NameOf(lfr_bridge_buffer_capacity))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_occupied_slots(context As IntPtr) As ULong
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_occupied_slotsFn(context As IntPtr) As ULong
+    Friend Shared ReadOnly lfr_bridge_occupied_slots As lfr_bridge_occupied_slotsFn = OxideLibrary.Bind(Of lfr_bridge_occupied_slotsFn)(NameOf(lfr_bridge_occupied_slots))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_get_stats(context As IntPtr,
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_get_statsFn(context As IntPtr,
                                                  ByRef output As RustFastReaderProvider.PerformanceStats) As Integer
-    End Function
+    Friend Shared ReadOnly lfr_bridge_get_stats As lfr_bridge_get_statsFn = OxideLibrary.Bind(Of lfr_bridge_get_statsFn)(NameOf(lfr_bridge_get_stats))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_wait_until_buffered(context As IntPtr,
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_wait_until_bufferedFn(context As IntPtr,
                                                            target As ULong,
                                                            timeoutMilliseconds As UInteger) As Integer
-    End Function
+    Friend Shared ReadOnly lfr_bridge_wait_until_buffered As lfr_bridge_wait_until_bufferedFn = OxideLibrary.Bind(Of lfr_bridge_wait_until_bufferedFn)(NameOf(lfr_bridge_wait_until_buffered))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_acquire_slot(context As IntPtr,
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_acquire_slotFn(context As IntPtr,
                                                     expectedFileIndex As Long,
                                                     timeoutMilliseconds As UInteger,
                                                     ByRef output As NativeSlot) As Integer
-    End Function
+    Friend Shared ReadOnly lfr_bridge_acquire_slot As lfr_bridge_acquire_slotFn = OxideLibrary.Bind(Of lfr_bridge_acquire_slotFn)(NameOf(lfr_bridge_acquire_slot))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_release_slot(context As IntPtr, token As ULong) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_release_slotFn(context As IntPtr, token As ULong) As Integer
+    Friend Shared ReadOnly lfr_bridge_release_slot As lfr_bridge_release_slotFn = OxideLibrary.Bind(Of lfr_bridge_release_slotFn)(NameOf(lfr_bridge_release_slot))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_get_file_hashes(context As IntPtr,
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_get_file_hashesFn(context As IntPtr,
                                                        fileIndex As Long,
                                                        <Out> buffer As Byte(),
                                                        capacity As UInteger,
                                                        ByRef written As UInteger) As Integer
-    End Function
+    Friend Shared ReadOnly lfr_bridge_get_file_hashes As lfr_bridge_get_file_hashesFn = OxideLibrary.Bind(Of lfr_bridge_get_file_hashesFn)(NameOf(lfr_bridge_get_file_hashes))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_last_error(context As IntPtr,
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_last_errorFn(context As IntPtr,
                                                   <Out> buffer As Byte(),
                                                   capacity As UInteger,
                                                   ByRef written As UInteger) As Integer
-    End Function
+    Friend Shared ReadOnly lfr_bridge_last_error As lfr_bridge_last_errorFn = OxideLibrary.Bind(Of lfr_bridge_last_errorFn)(NameOf(lfr_bridge_last_error))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_cancel(context As IntPtr) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_cancelFn(context As IntPtr) As Integer
+    Friend Shared ReadOnly lfr_bridge_cancel As lfr_bridge_cancelFn = OxideLibrary.Bind(Of lfr_bridge_cancelFn)(NameOf(lfr_bridge_cancel))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_producer_complete(context As IntPtr) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_producer_completeFn(context As IntPtr) As Integer
+    Friend Shared ReadOnly lfr_bridge_producer_complete As lfr_bridge_producer_completeFn = OxideLibrary.Bind(Of lfr_bridge_producer_completeFn)(NameOf(lfr_bridge_producer_complete))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_stream_tape_file(context As IntPtr,
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_stream_tape_fileFn(context As IntPtr,
                                                         tapeHandle As IntPtr,
                                                         fileIndex As Long,
                                                         fileLength As ULong,
@@ -153,49 +152,22 @@ Friend NotInheritable Class DirectTapeCopyNative
                                                         automaticRetries As UInteger,
                                                         retryCallback As TapeRetryCallback,
                                                         userData As IntPtr) As Integer
-    End Function
+    Friend Shared ReadOnly lfr_bridge_stream_tape_file As lfr_bridge_stream_tape_fileFn = OxideLibrary.Bind(Of lfr_bridge_stream_tape_fileFn)(NameOf(lfr_bridge_stream_tape_file))
 
     ' The callback is synchronous and belongs to this source image only.
     <UnmanagedFunctionPointer(CallingConvention.Winapi)>
     Friend Delegate Function ImageReadCallback(partition As Byte, block As ULong, buffer As IntPtr, capacity As UInteger) As Integer
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Function lfr_bridge_stream_image_file(context As IntPtr, read As ImageReadCallback,
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function lfr_bridge_stream_image_fileFn(context As IntPtr, read As ImageReadCallback,
                                                          fileIndex As Long, fileLength As ULong, sourceBlockSize As UInteger,
                                                          <[In]> extents As NativeTapeExtent(), extentCount As UInteger,
                                                          retryCallback As TapeRetryCallback) As Integer
-    End Function
+    Friend Shared ReadOnly lfr_bridge_stream_image_file As lfr_bridge_stream_image_fileFn = OxideLibrary.Bind(Of lfr_bridge_stream_image_fileFn)(NameOf(lfr_bridge_stream_image_file))
 
-    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-    Friend Shared Sub lfr_bridge_destroy(context As IntPtr)
-    End Sub
-
-    Friend Shared Function FindNativeDll() As String
-        Dim direct = Path.Combine(Application.StartupPath, DllName)
-        If File.Exists(direct) Then Return direct
-        Dim directory As New DirectoryInfo(Application.StartupPath)
-        While directory IsNot Nothing
-            Dim target = Path.Combine(directory.FullName, "LTFSCopyGUIOxide", "target")
-            Dim candidate = Path.Combine(target, "x86_64-pc-windows-msvc", "release", DllName)
-            If File.Exists(candidate) Then Return candidate
-            candidate = Path.Combine(target, "release", DllName)
-            If File.Exists(candidate) Then Return candidate
-            directory = directory.Parent
-        End While
-        Return direct
-    End Function
-
-    Friend Shared Function LoadModule() As IntPtr
-        Dim dllPath = FindNativeDll()
-        If Not File.Exists(dllPath) Then Throw New DllNotFoundException($"{DllName} not found: {dllPath}")
-        Dim result = Native.NativeMethods.LoadNativeLibrary(dllPath)
-        If Not result.Succeeded Then Throw New Win32Exception(result.Win32Error, $"Unable to load native fast reader: {dllPath}")
-        If lfr_bridge_abi_version() <> BridgeAbiVersion Then
-            Native.NativeMethods.FreeLibrary(result.Handle)
-            Throw New InvalidDataException("Native direct-copy bridge ABI mismatch")
-        End If
-        Return result.Handle
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Sub lfr_bridge_destroyFn(context As IntPtr)
+    Friend Shared ReadOnly lfr_bridge_destroy As lfr_bridge_destroyFn = OxideLibrary.Bind(Of lfr_bridge_destroyFn)(NameOf(lfr_bridge_destroy))
 
     Friend Shared Function ParseHashes(text As String) As Dictionary(Of String, String)
         Dim result As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
@@ -285,7 +257,6 @@ Public NotInheritable Class DirectTapeCopyBridgeConsumer
     Implements IDisposable, IFastReaderConsumer
 
     Private _context As IntPtr
-    Private _module As IntPtr
     Private ReadOnly _capacity As Long
     Private _remaining As Long
     ' Serialize UI polling and remote cancellation with native context destruction.
@@ -301,7 +272,6 @@ Public NotInheritable Class DirectTapeCopyBridgeConsumer
         If capacityBytes < CLng(blockSize) * 2L Then Throw New ArgumentOutOfRangeException(NameOf(capacityBytes), "Direct-copy buffer requires at least two tape blocks")
         _capacity = capacityBytes
         _remaining = remainingBytes
-        _module = DirectTapeCopyNative.LoadModule()
         Try
             Dim config As New DirectTapeCopyNative.BridgeConfig With {
                 .StructSize = CUInt(Marshal.SizeOf(GetType(DirectTapeCopyNative.BridgeConfig))),
@@ -438,10 +408,6 @@ Public NotInheritable Class DirectTapeCopyBridgeConsumer
             DirectTapeCopyNative.lfr_bridge_destroy(_context)
             _context = IntPtr.Zero
         End If
-        If _module <> IntPtr.Zero Then
-            Native.NativeMethods.FreeLibrary(_module)
-            _module = IntPtr.Zero
-        End If
     End Sub
 End Class
 
@@ -449,12 +415,10 @@ Public NotInheritable Class DirectTapeCopyBridgeProducer
     Implements IDisposable
 
     Private _context As IntPtr
-    Private _module As IntPtr
     Private _disposed As Integer
     Private _retryDelegate As DirectTapeCopyNative.TapeRetryCallback
 
     Public Sub New(name As String)
-        _module = DirectTapeCopyNative.LoadModule()
         Try
             Dim result = DirectTapeCopyNative.lfr_bridge_open_producer(name, CUInt(name.Length), _context)
             DirectTapeCopyNative.ThrowResult(_context, result, "open shared-memory producer")
@@ -526,10 +490,6 @@ Public NotInheritable Class DirectTapeCopyBridgeProducer
         If _context <> IntPtr.Zero Then
             DirectTapeCopyNative.lfr_bridge_destroy(_context)
             _context = IntPtr.Zero
-        End If
-        If _module <> IntPtr.Zero Then
-            Native.NativeMethods.FreeLibrary(_module)
-            _module = IntPtr.Zero
         End If
     End Sub
 End Class

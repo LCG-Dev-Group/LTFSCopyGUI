@@ -35,14 +35,14 @@ jobs:
             - name: Restore the local FTP server project
               run: dotnet restore FtpServer/Zhaobang.FtpServer/Zhaobang.FtpServer.csproj --source . --ignore-failed-sources
 
-            - name: Install stable Rust for Windows x64
-              run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+            - name: Install Rust with Windows 7 standard library sources
+              run: rustup toolchain install nightly --profile minimal --component rust-src
 
             - name: Test FastReader
-              run: cargo test --locked --manifest-path LTFSCopyGUIOxide/Cargo.toml -p ltfscopy-fastreader
+              run: cargo +nightly test --locked --manifest-path LTFSCopyGUIOxide/Cargo.toml -p ltfscopy-fastreader
 
             - name: Test LtfsSchema
-              run: cargo test --locked --manifest-path LTFSCopyGUIOxide/Cargo.toml -p ltfscopy-schema
+              run: cargo +nightly test --locked --manifest-path LTFSCopyGUIOxide/Cargo.toml -p ltfscopy-schema
 
             - name: Build LTFSCopyGUI, FastReader, and LtfsSchema
               run: msbuild LTFSCopyGUI.sln /m /t:Build /p:Configuration=Release /p:Platform=x64
@@ -53,6 +53,7 @@ jobs:
                   $requiredFiles = @(
                     "LTFSCopyGUI/bin/x64/Release/LTFSCopyGUI.exe",
                     "LTFSCopyGUI/bin/x64/Release/ltfscopy_oxide.dll",
+                    "LTFSCopyGUI/bin/x64/Release/ltfscopy_oxide_win7.dll",
                     "LTFSCopyGUI/bin/x64/Release/ltfs_shell_ipc.dll"
                   )
 
@@ -61,6 +62,9 @@ jobs:
                       throw "Required build output is missing: $requiredFile"
                     }
                   }
+
+                  # Explorer-only imports must never prevent loading the Win7 core.
+                  & .\LTFSCopyGUIOxide\Check-Win7Imports.ps1
 
             - name: Download Simplified Chinese Inno Setup translation
               shell: pwsh

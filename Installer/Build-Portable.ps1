@@ -55,7 +55,7 @@ function Copy-PayloadFiles {
         $relativePath = $sourceFile.FullName.Substring($sourceRoot.Length + 1)
         $topLevelName = $relativePath.Split('\')[0]
 
-        if ($ExcludedTopLevelDirectories -contains $topLevelName) {
+        if ($relativePath -eq 'ltfs_shell.dll' -or $ExcludedTopLevelDirectories -contains $topLevelName) {
             continue
         }
 
@@ -82,7 +82,7 @@ try {
         -DestinationDirectory $stagingDirectory `
         -ExcludedTopLevelDirectories @()
 
-    foreach ($requiredFile in @('LTFSCopyGUI.exe', 'ltfscopy_oxide.dll')) {
+    foreach ($requiredFile in @('LTFSCopyGUI.exe', 'LTFSCopyGUI.Native.dll', 'ltfscopy_oxide.dll', 'ltfscopy_oxide_win7.dll', 'ltfs_shell_ipc.dll')) {
         $requiredPath = Join-Path $stagingDirectory $requiredFile
         if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) {
             throw "Portable payload is missing required file: $requiredFile"

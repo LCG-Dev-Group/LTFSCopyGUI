@@ -7,6 +7,7 @@ Imports System.Threading
 Friend NotInheritable Class ShellFolderMount
     Implements IDisposable
 
+    Friend Shared ReadOnly IsSupported As Boolean = OxideLibrary.SupportsShell
     Private Const NativeDll As String = "ltfscopy_oxide.dll"
     Private ReadOnly _owner As LTFSWriter
     Private ReadOnly _drive As Byte() = Encoding.UTF8.GetBytes(Guid.NewGuid().ToString("N"))
@@ -127,6 +128,7 @@ Friend NotInheritable Class ShellFolderMount
     End Function
 
     Public Sub New(owner As LTFSWriter, root As ltfsindex.directory, snapshot As LazySchemaStore)
+        If Not IsSupported Then Throw New PlatformNotSupportedException()
         _owner = owner
         _index = owner.schema
         _canTransfer = owner.ShellTapeAvailable

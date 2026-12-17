@@ -8,7 +8,7 @@ Imports System.Threading
 Imports Serilog
 Imports Serilog.Context
 
-' Control-plane wrapper for ltfscopy_oxide.dll. File payloads never enter
+' Control-plane wrapper for the selected Oxide DLL. File payloads never enter
 ' CLR memory: Rust owns every slot and TapeUtils.Write consumes its pointer
 ' directly before AdvanceSlot releases it back to Rust.
 Public Class RustFastReaderProvider
@@ -84,97 +84,96 @@ Public Class RustFastReaderProvider
     End Class
 
     Private NotInheritable Class NativeMethods
-        Public Const DllName As String = "ltfscopy_oxide.dll"
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_abi_version() As UInteger
-        End Function
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_abi_versionFn() As UInteger
+        Public Shared ReadOnly lfr_abi_version As lfr_abi_versionFn = OxideLibrary.Bind(Of lfr_abi_versionFn)(NameOf(lfr_abi_version))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_create(ByRef config As NativeConfig, ByRef output As IntPtr) As Integer
-        End Function
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_createFn(ByRef config As NativeConfig, ByRef output As IntPtr) As Integer
+        Public Shared ReadOnly lfr_create As lfr_createFn = OxideLibrary.Bind(Of lfr_createFn)(NameOf(lfr_create))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
-        Public Shared Function lfr_add_file(context As IntPtr,
+        <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+        Public Delegate Function lfr_add_fileFn(context As IntPtr,
                                             index As Long,
                                             <MarshalAs(UnmanagedType.LPWStr)> path As String,
                                             pathLength As UInteger,
                                             expectedLength As ULong) As Integer
-        End Function
+        Public Shared ReadOnly lfr_add_file As lfr_add_fileFn = OxideLibrary.Bind(Of lfr_add_fileFn)(NameOf(lfr_add_file))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_select_file(context As IntPtr, index As Long) As Integer
-        End Function
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_select_fileFn(context As IntPtr, index As Long) As Integer
+        Public Shared ReadOnly lfr_select_file As lfr_select_fileFn = OxideLibrary.Bind(Of lfr_select_fileFn)(NameOf(lfr_select_file))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_start(context As IntPtr) As Integer
-        End Function
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_startFn(context As IntPtr) As Integer
+        Public Shared ReadOnly lfr_start As lfr_startFn = OxideLibrary.Bind(Of lfr_startFn)(NameOf(lfr_start))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_buffered_bytes(context As IntPtr) As ULong
-        End Function
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_buffered_bytesFn(context As IntPtr) As ULong
+        Public Shared ReadOnly lfr_buffered_bytes As lfr_buffered_bytesFn = OxideLibrary.Bind(Of lfr_buffered_bytesFn)(NameOf(lfr_buffered_bytes))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_buffer_capacity(context As IntPtr) As ULong
-        End Function
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_buffer_capacityFn(context As IntPtr) As ULong
+        Public Shared ReadOnly lfr_buffer_capacity As lfr_buffer_capacityFn = OxideLibrary.Bind(Of lfr_buffer_capacityFn)(NameOf(lfr_buffer_capacity))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_occupied_slots(context As IntPtr) As ULong
-        End Function
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_occupied_slotsFn(context As IntPtr) As ULong
+        Public Shared ReadOnly lfr_occupied_slots As lfr_occupied_slotsFn = OxideLibrary.Bind(Of lfr_occupied_slotsFn)(NameOf(lfr_occupied_slots))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_get_stats(context As IntPtr, ByRef output As PerformanceStats) As Integer
-        End Function
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_get_statsFn(context As IntPtr, ByRef output As PerformanceStats) As Integer
+        Public Shared ReadOnly lfr_get_stats As lfr_get_statsFn = OxideLibrary.Bind(Of lfr_get_statsFn)(NameOf(lfr_get_stats))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_wait_until_buffered(context As IntPtr, target As ULong, timeoutMs As UInteger) As Integer
-        End Function
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_wait_until_bufferedFn(context As IntPtr, target As ULong, timeoutMs As UInteger) As Integer
+        Public Shared ReadOnly lfr_wait_until_buffered As lfr_wait_until_bufferedFn = OxideLibrary.Bind(Of lfr_wait_until_bufferedFn)(NameOf(lfr_wait_until_buffered))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_acquire_slot(context As IntPtr,
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_acquire_slotFn(context As IntPtr,
                                                 expectedFileIndex As Long,
                                                 timeoutMs As UInteger,
                                                 ByRef output As NativeSlot) As Integer
-        End Function
+        Public Shared ReadOnly lfr_acquire_slot As lfr_acquire_slotFn = OxideLibrary.Bind(Of lfr_acquire_slotFn)(NameOf(lfr_acquire_slot))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_release_slot(context As IntPtr, token As ULong) As Integer
-        End Function
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_release_slotFn(context As IntPtr, token As ULong) As Integer
+        Public Shared ReadOnly lfr_release_slot As lfr_release_slotFn = OxideLibrary.Bind(Of lfr_release_slotFn)(NameOf(lfr_release_slot))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_hash_file(context As IntPtr,
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_hash_fileFn(context As IntPtr,
                                              index As Long,
                                              <Out> buffer As Byte(),
                                              capacity As UInteger,
                                              ByRef written As UInteger) As Integer
-        End Function
+        Public Shared ReadOnly lfr_hash_file As lfr_hash_fileFn = OxideLibrary.Bind(Of lfr_hash_fileFn)(NameOf(lfr_hash_file))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_get_file_hashes(context As IntPtr,
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_get_file_hashesFn(context As IntPtr,
                                                    index As Long,
                                                    <Out> buffer As Byte(),
                                                    capacity As UInteger,
                                                    ByRef written As UInteger) As Integer
-        End Function
+        Public Shared ReadOnly lfr_get_file_hashes As lfr_get_file_hashesFn = OxideLibrary.Bind(Of lfr_get_file_hashesFn)(NameOf(lfr_get_file_hashes))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_last_error(context As IntPtr,
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_last_errorFn(context As IntPtr,
                                               <Out> buffer As Byte(),
                                               capacity As UInteger,
                                               ByRef written As UInteger) As Integer
-        End Function
+        Public Shared ReadOnly lfr_last_error As lfr_last_errorFn = OxideLibrary.Bind(Of lfr_last_errorFn)(NameOf(lfr_last_error))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Function lfr_cancel(context As IntPtr) As Integer
-        End Function
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_cancelFn(context As IntPtr) As Integer
+        Public Shared ReadOnly lfr_cancel As lfr_cancelFn = OxideLibrary.Bind(Of lfr_cancelFn)(NameOf(lfr_cancel))
 
-        <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
-        Public Shared Sub lfr_destroy(context As IntPtr)
-        End Sub
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Sub lfr_destroyFn(context As IntPtr)
+        Public Shared ReadOnly lfr_destroy As lfr_destroyFn = OxideLibrary.Bind(Of lfr_destroyFn)(NameOf(lfr_destroy))
 
     End Class
 
-    Private Const AbiVersion As UInteger = 3UI
+    Friend Const AbiVersion As UInteger = 3UI
     Private Const ResultOk As Integer = 0
     Private Const ResultTimeout As Integer = 1
     Private Const ResultDone As Integer = 2
@@ -220,7 +219,6 @@ Public Class RustFastReaderProvider
     Private ReadOnly _fileRetryBaseDelayMs As UInteger
     Private ReadOnly _configuredFiles As New HashSet(Of Long)()
     Private _handle As NativeReaderHandle
-    Private _moduleHandle As IntPtr
     Private _remainingBytes As Long
     Private _started As Boolean
     Private _streamStarted As Boolean
@@ -297,7 +295,7 @@ Public Class RustFastReaderProvider
         If _started Then Return
         ThrowIfDisposed()
 
-        Dim dllPath = FindNativeDll()
+        Dim dllPath = OxideLibrary.SelectedPath
         Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(RustFastReaderProvider))
             Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
                 Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
@@ -313,40 +311,7 @@ Public Class RustFastReaderProvider
                 End Using
             End Using
         End Using
-        If Not File.Exists(dllPath) Then
-            Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(RustFastReaderProvider))
-                Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
-                    Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
-                        Using eventTypeScope As IDisposable = LogContext.PushProperty("EventType", "Error")
-                            Log.Error("Fast reader native DLL was not found. NativeDll={NativeDll}.", dllPath)
-                        End Using
-                    End Using
-                End Using
-            End Using
-            Throw New DllNotFoundException($"{NativeMethods.DllName} not found: {dllPath}")
-        End If
-        Dim loadResult = Native.NativeMethods.LoadNativeLibrary(dllPath)
-        _moduleHandle = loadResult.Handle
-        If Not loadResult.Succeeded Then
-            Dim nativeError = loadResult.Win32Error
-            Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(RustFastReaderProvider))
-                Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
-                    Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
-                        Using eventTypeScope As IDisposable = LogContext.PushProperty("EventType", "Error")
-                            Log.Error("Fast reader native DLL failed to load. NativeDll={NativeDll} NativeError={NativeError}.",
-                                      dllPath,
-                                      nativeError)
-                        End Using
-                    End Using
-                End Using
-            End Using
-            Throw New Win32Exception(nativeError, $"Unable to load native fast reader: {dllPath}")
-        End If
-
         Try
-            Dim actualAbi = NativeMethods.lfr_abi_version()
-            If actualAbi <> AbiVersion Then Throw New InvalidDataException($"Native fast reader ABI mismatch. expected={AbiVersion} actual={actualAbi}")
-
             Dim config As New NativeConfig With {
                 .StructSize = CUInt(Marshal.SizeOf(GetType(NativeConfig))),
                 .AbiVersion = AbiVersion,
@@ -413,15 +378,6 @@ Public Class RustFastReaderProvider
             If _handle IsNot Nothing Then
                 _handle.Dispose()
                 _handle = Nothing
-            End If
-            If _moduleHandle <> IntPtr.Zero Then
-                Dim freeResult = Native.NativeMethods.FreeLibrary(_moduleHandle)
-                If Not freeResult.Succeeded Then
-                    Log.Warning("Fast reader native DLL cleanup failed. NativeDll={NativeDll} NativeError={NativeError}.",
-                                NativeMethods.DllName,
-                                freeResult.Win32Error)
-                End If
-                _moduleHandle = IntPtr.Zero
             End If
             Throw
         End Try
@@ -1102,15 +1058,6 @@ Public Class RustFastReaderProvider
             End Using
             Throw
         Finally
-            If _moduleHandle <> IntPtr.Zero Then
-                Dim freeResult = Native.NativeMethods.FreeLibrary(_moduleHandle)
-                If Not freeResult.Succeeded Then
-                    Log.Warning("Fast reader native DLL cleanup failed. NativeDll={NativeDll} NativeError={NativeError}.",
-                                NativeMethods.DllName,
-                                freeResult.Win32Error)
-                End If
-                _moduleHandle = IntPtr.Zero
-            End If
             Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(RustFastReaderProvider))
                 Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
                     Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
@@ -1274,21 +1221,4 @@ Public Class RustFastReaderProvider
         Return left + right
     End Function
 
-    Private Shared Function FindNativeDll() As String
-        Dim direct = Path.Combine(Application.StartupPath, NativeMethods.DllName)
-        If File.Exists(direct) Then Return direct
-
-        Dim directory As New DirectoryInfo(Application.StartupPath)
-        While directory IsNot Nothing
-            Dim candidate = Path.Combine(directory.FullName,
-                                         "LTFSCopyGUIOxide",
-                                         "target",
-                                         "x86_64-pc-windows-msvc",
-                                         "release",
-                                         NativeMethods.DllName)
-            If File.Exists(candidate) Then Return candidate
-            directory = directory.Parent
-        End While
-        Return direct
-    End Function
 End Class

@@ -7,14 +7,18 @@ edition.workspace = true
 name = "ltfscopy_oxide"
 crate-type = ["cdylib"]
 
+[features]
+default = ["shell"]
+shell = ["dep:jiff", "dep:ltfs-shell-api", "dep:ltfs-shell-folder", "dep:windows-registry", "dep:windows"]
+
 [dependencies]
-jiff.workspace = true
+jiff = { workspace = true, optional = true }
 ltfscopy-fastreader.workspace = true
 ltfscopy-schema.workspace = true
-ltfs-shell-api.workspace = true
-ltfs-shell-folder.workspace = true
-windows-registry.workspace = true
-windows = { workspace = true, features = [
+ltfs-shell-api = { workspace = true, optional = true }
+ltfs-shell-folder = { workspace = true, optional = true }
+windows-registry = { workspace = true, optional = true }
+windows = { workspace = true, optional = true, features = [
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
     "Win32_UI_Shell",

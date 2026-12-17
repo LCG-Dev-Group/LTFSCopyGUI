@@ -37,7 +37,6 @@ Friend NotInheritable Class NativeStoreDirectorySortResultData
 End Class
 
 Friend Module NativeSchemaXml
-    Private Const NativeDll As String = "ltfscopy_oxide.dll"
     Friend Const StatusOk As Integer = 0
     Friend Const StatusError As Integer = -1
     Friend Const StatusInvalidArgument As Integer = -2
@@ -235,8 +234,8 @@ Friend Module NativeSchemaXml
     <UnmanagedFunctionPointer(CallingConvention.Winapi)>
     Friend Delegate Sub NativeDirectorySortProgressCallback(processed As ULong, total As ULong, userData As IntPtr)
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_parse_schema_file(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_parse_schema_fileFn(
         <MarshalAs(UnmanagedType.LPWStr)> inputPath As String,
         inputPathLength As UInteger,
         <MarshalAs(UnmanagedType.LPWStr)> fileRecordsPath As String,
@@ -250,10 +249,10 @@ Friend Module NativeSchemaXml
         <MarshalAs(UnmanagedType.LPWStr)> selectionPath As String,
         selectionPathLength As UInteger,
         ByRef output As IntPtr) As Integer
-    End Function
+    Private ReadOnly lsc_parse_schema_file As lsc_parse_schema_fileFn = OxideLibrary.Bind(Of lsc_parse_schema_fileFn)(NameOf(lsc_parse_schema_file))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_merge_schema_files(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_merge_schema_filesFn(
         <MarshalAs(UnmanagedType.LPWStr)> inputPaths As String,
         inputPathsLength As UInteger,
         <MarshalAs(UnmanagedType.LPWStr)> rootName As String,
@@ -269,10 +268,10 @@ Friend Module NativeSchemaXml
         <MarshalAs(UnmanagedType.LPWStr)> selectionPath As String,
         selectionPathLength As UInteger,
         ByRef output As IntPtr) As Integer
-    End Function
+    Private ReadOnly lsc_merge_schema_files As lsc_merge_schema_filesFn = OxideLibrary.Bind(Of lsc_merge_schema_filesFn)(NameOf(lsc_merge_schema_files))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_store_open(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_store_openFn(
         <MarshalAs(UnmanagedType.LPWStr)> fileRecordsPath As String,
         fileRecordsPathLength As UInteger,
         <MarshalAs(UnmanagedType.LPWStr)> directoryRecordsPath As String,
@@ -282,52 +281,52 @@ Friend Module NativeSchemaXml
         <MarshalAs(UnmanagedType.LPWStr)> directoryIndexPath As String,
         directoryIndexPathLength As UInteger,
         ByRef output As IntPtr) As Integer
-    End Function
+    Private ReadOnly lsc_store_open As lsc_store_openFn = OxideLibrary.Bind(Of lsc_store_openFn)(NameOf(lsc_store_open))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Sub lsc_store_close(context As IntPtr)
-    End Sub
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Sub lsc_store_closeFn(context As IntPtr)
+    Private ReadOnly lsc_store_close As lsc_store_closeFn = OxideLibrary.Bind(Of lsc_store_closeFn)(NameOf(lsc_store_close))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_store_get_directory_info(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_store_get_directory_infoFn(
         context As IntPtr,
         recordOffset As Long,
         ByRef output As NativeStoreDirectoryInfo) As Integer
-    End Function
+    Private ReadOnly lsc_store_get_directory_info As lsc_store_get_directory_infoFn = OxideLibrary.Bind(Of lsc_store_get_directory_infoFn)(NameOf(lsc_store_get_directory_info))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_store_get_directory_file_bytes(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_store_get_directory_file_bytesFn(
         context As IntPtr,
         recordOffset As Long,
         ByRef output As Long) As Integer
-    End Function
+    Private ReadOnly lsc_store_get_directory_file_bytes As lsc_store_get_directory_file_bytesFn = OxideLibrary.Bind(Of lsc_store_get_directory_file_bytesFn)(NameOf(lsc_store_get_directory_file_bytes))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_store_copy_directory_string(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_store_copy_directory_stringFn(
         context As IntPtr,
         recordOffset As Long,
         field As UInteger,
         <Out> buffer As StringBuilder,
         capacity As UInteger,
         ByRef required As UInteger) As Integer
-    End Function
+    Private ReadOnly lsc_store_copy_directory_string As lsc_store_copy_directory_stringFn = OxideLibrary.Bind(Of lsc_store_copy_directory_stringFn)(NameOf(lsc_store_copy_directory_string))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_store_get_file_index_entry(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_store_get_file_index_entryFn(
         context As IntPtr,
         offset As Long,
         ByRef output As NativeStoreFileIndexEntry) As Integer
-    End Function
+    Private ReadOnly lsc_store_get_file_index_entry As lsc_store_get_file_index_entryFn = OxideLibrary.Bind(Of lsc_store_get_file_index_entryFn)(NameOf(lsc_store_get_file_index_entry))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_store_get_directory_index_entry(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_store_get_directory_index_entryFn(
         context As IntPtr,
         offset As Long,
         ByRef output As NativeStoreDirectoryIndexEntry) As Integer
-    End Function
+    Private ReadOnly lsc_store_get_directory_index_entry As lsc_store_get_directory_index_entryFn = OxideLibrary.Bind(Of lsc_store_get_directory_index_entryFn)(NameOf(lsc_store_get_directory_index_entry))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_store_search(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_store_searchFn(
         context As IntPtr,
         rootRecordOffset As Long,
         <MarshalAs(UnmanagedType.LPWStr)> rootPath As String,
@@ -346,10 +345,10 @@ Friend Module NativeSchemaXml
         <Out> directoryPathBuffer As StringBuilder,
         directoryPathCapacity As UInteger,
         ByRef directoryPathRequired As UInteger) As Integer
-    End Function
+    Private ReadOnly lsc_store_search As lsc_store_searchFn = OxideLibrary.Bind(Of lsc_store_searchFn)(NameOf(lsc_store_search))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_store_tape_sort(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_store_tape_sortFn(
         context As IntPtr,
         rootFileIndexOffset As Long,
         rootFileCount As ULong,
@@ -362,10 +361,10 @@ Friend Module NativeSchemaXml
         callback As NativeTapeSortProgressCallback,
         userData As IntPtr,
         ByRef output As NativeStoreTapeSortResult) As Integer
-    End Function
+    Private ReadOnly lsc_store_tape_sort As lsc_store_tape_sortFn = OxideLibrary.Bind(Of lsc_store_tape_sortFn)(NameOf(lsc_store_tape_sort))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_store_sort_directory_children(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_store_sort_directory_childrenFn(
         context As IntPtr,
         directoryRecordOffset As Long,
         sortMode As UInteger,
@@ -380,30 +379,30 @@ Friend Module NativeSchemaXml
         callback As NativeDirectorySortProgressCallback,
         userData As IntPtr,
         ByRef output As NativeStoreDirectorySortResult) As Integer
-    End Function
+    Private ReadOnly lsc_store_sort_directory_children As lsc_store_sort_directory_childrenFn = OxideLibrary.Bind(Of lsc_store_sort_directory_childrenFn)(NameOf(lsc_store_sort_directory_children))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_store_copy_file_record(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_store_copy_file_recordFn(
         context As IntPtr,
         recordOffset As Long,
         recordLength As ULong,
         buffer As IntPtr,
         capacity As ULong,
         ByRef written As ULong) As Integer
-    End Function
+    Private ReadOnly lsc_store_copy_file_record As lsc_store_copy_file_recordFn = OxideLibrary.Bind(Of lsc_store_copy_file_recordFn)(NameOf(lsc_store_copy_file_record))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_store_copy_file_name(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_store_copy_file_nameFn(
         context As IntPtr,
         recordOffset As Long,
         recordLength As ULong,
         <Out> buffer As StringBuilder,
         capacity As UInteger,
         ByRef required As UInteger) As Integer
-    End Function
+    Private ReadOnly lsc_store_copy_file_name As lsc_store_copy_file_nameFn = OxideLibrary.Bind(Of lsc_store_copy_file_nameFn)(NameOf(lsc_store_copy_file_name))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_store_copy_file_summary(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_store_copy_file_summaryFn(
         context As IntPtr,
         recordOffset As Long,
         recordLength As ULong,
@@ -411,85 +410,85 @@ Friend Module NativeSchemaXml
         nameCapacity As UInteger,
         ByRef nameRequired As UInteger,
         ByRef output As NativeStoreFileSummary) As Integer
-    End Function
+    Private ReadOnly lsc_store_copy_file_summary As lsc_store_copy_file_summaryFn = OxideLibrary.Bind(Of lsc_store_copy_file_summaryFn)(NameOf(lsc_store_copy_file_summary))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_schema_get_result(context As IntPtr, ByRef output As NativeSchemaResult) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_schema_get_resultFn(context As IntPtr, ByRef output As NativeSchemaResult) As Integer
+    Private ReadOnly lsc_schema_get_result As lsc_schema_get_resultFn = OxideLibrary.Bind(Of lsc_schema_get_resultFn)(NameOf(lsc_schema_get_result))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_schema_get_metadata(context As IntPtr, ByRef output As NativeSchemaMetadata) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_schema_get_metadataFn(context As IntPtr, ByRef output As NativeSchemaMetadata) As Integer
+    Private ReadOnly lsc_schema_get_metadata As lsc_schema_get_metadataFn = OxideLibrary.Bind(Of lsc_schema_get_metadataFn)(NameOf(lsc_schema_get_metadata))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_schema_copy_string(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_schema_copy_stringFn(
         context As IntPtr,
         field As UInteger,
         <Out> buffer As StringBuilder,
         capacity As UInteger,
         ByRef required As UInteger) As Integer
-    End Function
+    Private ReadOnly lsc_schema_copy_string As lsc_schema_copy_stringFn = OxideLibrary.Bind(Of lsc_schema_copy_stringFn)(NameOf(lsc_schema_copy_string))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Sub lsc_schema_destroy(context As IntPtr)
-    End Sub
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Sub lsc_schema_destroyFn(context As IntPtr)
+    Private ReadOnly lsc_schema_destroy As lsc_schema_destroyFn = OxideLibrary.Bind(Of lsc_schema_destroyFn)(NameOf(lsc_schema_destroy))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_file_parse(data As IntPtr, length As ULong, ByRef output As IntPtr) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_file_parseFn(data As IntPtr, length As ULong, ByRef output As IntPtr) As Integer
+    Private ReadOnly lsc_file_parse As lsc_file_parseFn = OxideLibrary.Bind(Of lsc_file_parseFn)(NameOf(lsc_file_parse))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_file_get_info(context As IntPtr, ByRef output As NativeFileInfo) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_file_get_infoFn(context As IntPtr, ByRef output As NativeFileInfo) As Integer
+    Private ReadOnly lsc_file_get_info As lsc_file_get_infoFn = OxideLibrary.Bind(Of lsc_file_get_infoFn)(NameOf(lsc_file_get_info))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_file_copy_string(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_file_copy_stringFn(
         context As IntPtr,
         field As UInteger,
         <Out> buffer As StringBuilder,
         capacity As UInteger,
         ByRef required As UInteger) As Integer
-    End Function
+    Private ReadOnly lsc_file_copy_string As lsc_file_copy_stringFn = OxideLibrary.Bind(Of lsc_file_copy_stringFn)(NameOf(lsc_file_copy_string))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_file_copy_xattr_string(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_file_copy_xattr_stringFn(
         context As IntPtr,
         index As UInteger,
         field As UInteger,
         <Out> buffer As StringBuilder,
         capacity As UInteger,
         ByRef required As UInteger) As Integer
-    End Function
+    Private ReadOnly lsc_file_copy_xattr_string As lsc_file_copy_xattr_stringFn = OxideLibrary.Bind(Of lsc_file_copy_xattr_stringFn)(NameOf(lsc_file_copy_xattr_string))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_file_get_extent(context As IntPtr, index As UInteger, ByRef output As NativeExtent) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_file_get_extentFn(context As IntPtr, index As UInteger, ByRef output As NativeExtent) As Integer
+    Private ReadOnly lsc_file_get_extent As lsc_file_get_extentFn = OxideLibrary.Bind(Of lsc_file_get_extentFn)(NameOf(lsc_file_get_extent))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Sub lsc_file_destroy(context As IntPtr)
-    End Sub
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Sub lsc_file_destroyFn(context As IntPtr)
+    Private ReadOnly lsc_file_destroy As lsc_file_destroyFn = OxideLibrary.Bind(Of lsc_file_destroyFn)(NameOf(lsc_file_destroy))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_file_serialize(ByRef input As NativeFileInput, buffer As IntPtr, capacity As UInteger, ByRef written As UInteger) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_file_serializeFn(ByRef input As NativeFileInput, buffer As IntPtr, capacity As UInteger, ByRef written As UInteger) As Integer
+    Private ReadOnly lsc_file_serialize As lsc_file_serializeFn = OxideLibrary.Bind(Of lsc_file_serializeFn)(NameOf(lsc_file_serialize))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_last_error(<Out> buffer As StringBuilder, capacity As UInteger, ByRef required As UInteger) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_last_errorFn(<Out> buffer As StringBuilder, capacity As UInteger, ByRef required As UInteger) As Integer
+    Private ReadOnly lsc_last_error As lsc_last_errorFn = OxideLibrary.Bind(Of lsc_last_errorFn)(NameOf(lsc_last_error))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_writer_open(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_writer_openFn(
         <MarshalAs(UnmanagedType.LPWStr)> path As String,
         pathLength As UInteger,
         ByRef output As IntPtr) As Integer
-    End Function
+    Private ReadOnly lsc_writer_open As lsc_writer_openFn = OxideLibrary.Bind(Of lsc_writer_openFn)(NameOf(lsc_writer_open))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_writer_start(writer As IntPtr, <MarshalAs(UnmanagedType.LPWStr)> name As String, nameLength As UInteger) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_writer_startFn(writer As IntPtr, <MarshalAs(UnmanagedType.LPWStr)> name As String, nameLength As UInteger) As Integer
+    Private ReadOnly lsc_writer_start As lsc_writer_startFn = OxideLibrary.Bind(Of lsc_writer_startFn)(NameOf(lsc_writer_start))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_writer_start_attribute(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_writer_start_attributeFn(
         writer As IntPtr,
         <MarshalAs(UnmanagedType.LPWStr)> name As String,
         nameLength As UInteger,
@@ -497,55 +496,55 @@ Friend Module NativeSchemaXml
         attributeNameLength As UInteger,
         <MarshalAs(UnmanagedType.LPWStr)> attributeValue As String,
         attributeValueLength As UInteger) As Integer
-    End Function
+    Private ReadOnly lsc_writer_start_attribute As lsc_writer_start_attributeFn = OxideLibrary.Bind(Of lsc_writer_start_attributeFn)(NameOf(lsc_writer_start_attribute))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_writer_empty(writer As IntPtr, <MarshalAs(UnmanagedType.LPWStr)> name As String, nameLength As UInteger) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_writer_emptyFn(writer As IntPtr, <MarshalAs(UnmanagedType.LPWStr)> name As String, nameLength As UInteger) As Integer
+    Private ReadOnly lsc_writer_empty As lsc_writer_emptyFn = OxideLibrary.Bind(Of lsc_writer_emptyFn)(NameOf(lsc_writer_empty))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_writer_end(writer As IntPtr, <MarshalAs(UnmanagedType.LPWStr)> name As String, nameLength As UInteger) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_writer_endFn(writer As IntPtr, <MarshalAs(UnmanagedType.LPWStr)> name As String, nameLength As UInteger) As Integer
+    Private ReadOnly lsc_writer_end As lsc_writer_endFn = OxideLibrary.Bind(Of lsc_writer_endFn)(NameOf(lsc_writer_end))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True, CharSet:=CharSet.Unicode)>
-    Private Function lsc_writer_element(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet:=CharSet.Unicode)>
+    Private Delegate Function lsc_writer_elementFn(
         writer As IntPtr,
         <MarshalAs(UnmanagedType.LPWStr)> name As String,
         nameLength As UInteger,
         <MarshalAs(UnmanagedType.LPWStr)> value As String,
         valueLength As UInteger) As Integer
-    End Function
+    Private ReadOnly lsc_writer_element As lsc_writer_elementFn = OxideLibrary.Bind(Of lsc_writer_elementFn)(NameOf(lsc_writer_element))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_writer_file(writer As IntPtr, ByRef input As NativeFileInput) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_writer_fileFn(writer As IntPtr, ByRef input As NativeFileInput) As Integer
+    Private ReadOnly lsc_writer_file As lsc_writer_fileFn = OxideLibrary.Bind(Of lsc_writer_fileFn)(NameOf(lsc_writer_file))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_writer_raw(writer As IntPtr, data As IntPtr, length As ULong) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_writer_rawFn(writer As IntPtr, data As IntPtr, length As ULong) As Integer
+    Private ReadOnly lsc_writer_raw As lsc_writer_rawFn = OxideLibrary.Bind(Of lsc_writer_rawFn)(NameOf(lsc_writer_raw))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_writer_store_file_record(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_writer_store_file_recordFn(
         writer As IntPtr,
         store As IntPtr,
         recordOffset As Long,
         recordLength As ULong) As Integer
-    End Function
+    Private ReadOnly lsc_writer_store_file_record As lsc_writer_store_file_recordFn = OxideLibrary.Bind(Of lsc_writer_store_file_recordFn)(NameOf(lsc_writer_store_file_record))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_writer_store_directory_files(
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_writer_store_directory_filesFn(
         writer As IntPtr,
         store As IntPtr,
         directoryRecordOffset As Long) As Integer
-    End Function
+    Private ReadOnly lsc_writer_store_directory_files As lsc_writer_store_directory_filesFn = OxideLibrary.Bind(Of lsc_writer_store_directory_filesFn)(NameOf(lsc_writer_store_directory_files))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Function lsc_writer_finish(writer As IntPtr) As Integer
-    End Function
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Function lsc_writer_finishFn(writer As IntPtr) As Integer
+    Private ReadOnly lsc_writer_finish As lsc_writer_finishFn = OxideLibrary.Bind(Of lsc_writer_finishFn)(NameOf(lsc_writer_finish))
 
-    <DllImport(NativeDll, CallingConvention:=CallingConvention.Winapi, ExactSpelling:=True)>
-    Private Sub lsc_writer_destroy(writer As IntPtr)
-    End Sub
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Private Delegate Sub lsc_writer_destroyFn(writer As IntPtr)
+    Private ReadOnly lsc_writer_destroy As lsc_writer_destroyFn = OxideLibrary.Bind(Of lsc_writer_destroyFn)(NameOf(lsc_writer_destroy))
 
     Private Sub Check(status As Integer, operation As String)
         If status = StatusOk Then Return
