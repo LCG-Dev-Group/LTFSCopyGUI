@@ -19,6 +19,7 @@ pub use ffi::{
     lsc_writer_store_file_record,
 };
 
+mod file_batch;
 mod file_parser;
 use file_parser::{
     ParsedFileSummary, parse_file_bytes, parse_file_length_bytes, parse_file_name_bytes,
@@ -85,7 +86,10 @@ pub const LSC_UNSUPPORTED_ENCODING: i32 = -5;
 
 const DIRECTORY_MAGIC: i32 = 0x4c53_4452; // LSDR
 const DIRECTORY_VERSION: i32 = 2;
+// The reserved v2 word marks an optional i64 immediately after the scalar record.
+const DIRECTORY_FILE_BYTES: i32 = 0x4259_5445; // BYTE
 const DIRECTORY_HEADER_SIZE: i64 = 64;
+const DIRECTORY_BUFFER_SIZE: usize = 256 * 1024;
 const FILE_INDEX_ENTRY_SIZE: i64 = 32;
 const DIRECTORY_INDEX_ENTRY_SIZE: i64 = 24;
 
@@ -533,12 +537,12 @@ struct FileData {
     extents: Vec<LscExtent>,
 }
 
-fn event_name_start(value: &BytesStart<'_>) -> String {
-    value.local_name().as_ref().to_owned()
+fn event_name_start<'a>(value: &'a BytesStart<'_>) -> &'a str {
+    value.local_name().into_inner()
 }
 
-fn event_name_end(value: &BytesEnd<'_>) -> String {
-    value.local_name().as_ref().to_owned()
+fn event_name_end<'a>(value: &'a BytesEnd<'_>) -> &'a str {
+    value.local_name().into_inner()
 }
 
 fn is_name(value: &BytesStart<'_>, expected: &str) -> bool {
@@ -701,11 +705,10 @@ fn rewrite_file_record_uid(bytes: &[u8], file_uid: i64) -> Result<Vec<u8>, Strin
     let mut replacing_file_uid_at_depth = None;
 
     loop {
+        buffer.clear();
         let event = reader
             .read_event_into(&mut buffer)
-            .map_err(|error| error.to_string())?
-            .into_owned();
-        buffer.clear();
+            .map_err(|error| error.to_string())?;
 
         match event {
             Event::Start(value) => {
@@ -873,6 +876,7 @@ impl Default for IndexChain {
 
 struct DirectoryState {
     offset: i64,
+    direct_file_bytes: Option<i64>,
     selection_index: i64,
     files: IndexChain,
     directories: IndexChain,
@@ -882,7 +886,8 @@ struct DirectoryState {
 
 struct StoreOutput {
     file_records: BufWriter<File>,
-    directory_records: BufWriter<File>,
+    directory_records: File,
+    directory_buffer: Vec<u8>,
     file_index: File,
     directory_index: File,
     selection: File,
@@ -933,7 +938,8 @@ impl StoreOutput {
         };
         Ok(Self {
             file_records: BufWriter::with_capacity(1024 * 1024, open(&paths[0])?),
-            directory_records: BufWriter::with_capacity(256 * 1024, open(&paths[1])?),
+            directory_records: open(&paths[1])?,
+            directory_buffer: Vec::with_capacity(DIRECTORY_BUFFER_SIZE),
             file_index: open(&paths[2])?,
             directory_index: open(&paths[3])?,
             selection: open(&paths[4])?,
@@ -968,9 +974,7 @@ impl StoreOutput {
         self.file_records
             .flush()
             .map_err(|error| error.to_string())?;
-        self.directory_records
-            .flush()
-            .map_err(|error| error.to_string())?;
+        self.flush_directory_records()?;
         self.file_index
             .write_all(&self.file_index_data)
             .map_err(|error| error.to_string())?;
@@ -988,23 +992,27 @@ impl StoreOutput {
         Ok(())
     }
 
+    fn flush_directory_records(&mut self) -> Result<(), String> {
+        self.directory_records
+            .write_all(&self.directory_buffer)
+            .map_err(|error| error.to_string())?;
+        self.directory_buffer.clear();
+        Ok(())
+    }
+
     fn begin_directory(&mut self) -> Result<DirectoryState, String> {
         let offset = self.directory_records_position;
         let selection_index = self.allocate_selection()?;
-        write_i32(&mut self.directory_records, DIRECTORY_MAGIC)?;
-        write_i32(&mut self.directory_records, DIRECTORY_VERSION)?;
-        write_i64(&mut self.directory_records, -1)?;
-        write_i32(&mut self.directory_records, 0)?;
-        write_i32(&mut self.directory_records, 0)?;
-        write_i64(&mut self.directory_records, -1)?;
-        write_i32(&mut self.directory_records, 0)?;
-        write_i64(&mut self.directory_records, -1)?;
-        write_i32(&mut self.directory_records, 0)?;
-        write_i64(&mut self.directory_records, 0)?;
-        write_i64(&mut self.directory_records, 0)?;
+
+        // Reserve the header until the child chains and scalar offset are known.
+        self.directory_buffer.resize(
+            self.directory_buffer.len() + DIRECTORY_HEADER_SIZE as usize,
+            0,
+        );
         self.directory_records_position += DIRECTORY_HEADER_SIZE;
         Ok(DirectoryState {
             offset,
+            direct_file_bytes: None,
             selection_index,
             files: IndexChain::default(),
             directories: IndexChain::default(),
@@ -1147,12 +1155,8 @@ impl StoreOutput {
         root: &mut DirectoryState,
         directory_records_path: &Path,
     ) -> Result<(), String> {
-        // Directory records are streamed into a buffered writer while the
-        // merge sources are appended.  Flush them before opening a reader for
-        // the names and headers that drive directory de-duplication.
-        self.directory_records
-            .flush()
-            .map_err(|error| error.to_string())?;
+        // Flush pending records before reading headers for directory de-duplication.
+        self.flush_directory_records()?;
         let directory_records = OpenOptions::new()
             .read(true)
             .write(true)
@@ -1361,6 +1365,9 @@ impl StoreOutput {
                 "merge directory index offset",
             )?;
         }
+
+        // The merged root precedes the already serialized source records.
+        self.flush_directory_records()?;
         self.directory_records
             .write_all(&directory_records)
             .map_err(|error| format!("cannot append merge source directory records: {error}"))?;
@@ -1450,56 +1457,95 @@ impl StoreOutput {
         state: &DirectoryState,
         values: &DirectoryValues,
     ) -> Result<(), String> {
+        // Serialize scalars into the current batch without a per-directory allocation.
         let scalar_offset = self.directory_records_position;
-        let mut scalar = Vec::with_capacity(256);
-        write_nullable_string(&mut scalar, values.name.as_deref())?;
-        scalar
-            .write_all(&[u8::from(values.read_only)])
-            .map_err(|error| error.to_string())?;
-        write_nullable_string(&mut scalar, values.creation_time.as_deref())?;
-        write_nullable_string(&mut scalar, values.change_time.as_deref())?;
-        write_nullable_string(&mut scalar, values.modify_time.as_deref())?;
-        write_nullable_string(&mut scalar, values.access_time.as_deref())?;
-        write_nullable_string(&mut scalar, values.backup_time.as_deref())?;
-        write_i64(&mut scalar, values.file_uid)?;
-        let scalar_length = i32::try_from(scalar.len())
-            .map_err(|_| invalid("directory scalar record is too long"))?;
-        self.directory_records
-            .write_all(&scalar)
-            .map_err(|error| error.to_string())?;
-        self.directory_records_position +=
-            i64::try_from(scalar.len()).map_err(|_| invalid("directory records are too large"))?;
+        let scalar = &mut self.directory_buffer;
+        let start = scalar.len();
+        write_nullable_string(scalar, values.name.as_deref())?;
+        scalar.push(u8::from(values.read_only));
+        write_nullable_string(scalar, values.creation_time.as_deref())?;
+        write_nullable_string(scalar, values.change_time.as_deref())?;
+        write_nullable_string(scalar, values.modify_time.as_deref())?;
+        write_nullable_string(scalar, values.access_time.as_deref())?;
+        write_nullable_string(scalar, values.backup_time.as_deref())?;
+        write_i64(scalar, values.file_uid)?;
 
-        let restore_position = self.directory_records_position;
-        self.directory_records
-            .seek(SeekFrom::Start((state.offset + 8) as u64))
-            .map_err(|error| error.to_string())?;
-        write_i64(&mut self.directory_records, scalar_offset)?;
-        write_i32(&mut self.directory_records, scalar_length)?;
-        write_i32(&mut self.directory_records, 0)?;
-        write_i64(&mut self.directory_records, state.files.first)?;
-        write_i32(
-            &mut self.directory_records,
-            i32::try_from(state.files.count).map_err(|_| invalid("too many files in directory"))?,
-        )?;
-        write_i64(&mut self.directory_records, state.directories.first)?;
-        write_i32(
-            &mut self.directory_records,
-            i32::try_from(state.directories.count)
-                .map_err(|_| invalid("too many directories in directory"))?,
-        )?;
-        write_i64(&mut self.directory_records, state.total_file_count)?;
-        write_i64(&mut self.directory_records, state.total_directory_count)?;
-        self.directory_records
-            .seek(SeekFrom::Start(restore_position as u64))
-            .map_err(|error| error.to_string())?;
+        // Preserve the v2 header layout for both buffered and spilled directories.
+        let scalar_length = i32::try_from(scalar.len() - start)
+            .map_err(|_| invalid("directory scalar record is too long"))?;
+        self.directory_records_position += i64::from(scalar_length);
+
+        // Keep the scalar length and UID location unchanged for older readers.
+        let direct_bytes = state.direct_file_bytes.filter(|_| state.files.count > 0);
+        if let Some(total) = direct_bytes {
+            write_i64(scalar, total)?;
+            self.directory_records_position += 8;
+        }
+
+        // Build the header before deciding whether its slot is still buffered.
+        let mut header = [0u8; DIRECTORY_HEADER_SIZE as usize];
+        let mut writer = &mut header[..];
+        write_i32(&mut writer, DIRECTORY_MAGIC)?;
+        write_i32(&mut writer, DIRECTORY_VERSION)?;
+        write_i64(&mut writer, scalar_offset)?;
+        write_i32(&mut writer, scalar_length)?;
+        let flags = direct_bytes.map_or(0, |_| DIRECTORY_FILE_BYTES);
+        write_i32(&mut writer, flags)?;
+
+        // Store the child chains followed by the recursive counts.
+        let files =
+            i32::try_from(state.files.count).map_err(|_| invalid("too many files in directory"))?;
+        let directories = i32::try_from(state.directories.count)
+            .map_err(|_| invalid("too many directories in directory"))?;
+        write_i64(&mut writer, state.files.first)?;
+        write_i32(&mut writer, files)?;
+        write_i64(&mut writer, state.directories.first)?;
+        write_i32(&mut writer, directories)?;
+        write_i64(&mut writer, state.total_file_count)?;
+        write_i64(&mut writer, state.total_directory_count)?;
+
+        // Only ancestors spanning multiple batches need a seek to patch their header.
+        let base = self.directory_records_position - self.directory_buffer.len() as i64;
+        if state.offset >= base {
+            let index = (state.offset - base) as usize;
+            self.directory_buffer[index..index + header.len()].copy_from_slice(&header);
+        } else {
+            self.directory_records
+                .seek(SeekFrom::Start(state.offset as u64))
+                .and_then(|_| self.directory_records.write_all(&header))
+                .and_then(|_| self.directory_records.seek(SeekFrom::Start(base as u64)))
+                .map_err(|error| error.to_string())?;
+        }
+
+        // Bound memory independently of the number of directories.
+        if self.directory_buffer.len() >= DIRECTORY_BUFFER_SIZE {
+            self.flush_directory_records()?;
+        }
+        Ok(())
+    }
+
+    fn index_child_file(
+        &mut self,
+        state: &mut DirectoryState,
+        offset: i64,
+        length: i64,
+        file_bytes: Option<i64>,
+    ) -> Result<(), String> {
+        // Preserve the original overflow error at query time by omitting the total.
+        state.direct_file_bytes = state
+            .direct_file_bytes
+            .zip(file_bytes)
+            .and_then(|(total, length)| total.checked_add(length));
+        let selection = self.allocate_selection()?;
+        self.append_file_index(&mut state.files, offset, length, selection)?;
+        state.total_file_count += 1;
         Ok(())
     }
 
     fn append_file_record_raw<R: BufRead>(
         &mut self,
         reader: &mut Reader<R>,
-        start: BytesStart<'static>,
+        start: BytesStart<'_>,
     ) -> Result<(i64, i64), String> {
         let offset = self.file_records_position;
         let mut sink = CountingWriter {
@@ -1515,11 +1561,12 @@ impl StoreOutput {
             let mut elements = vec![true];
             let mut buffer = Vec::new();
             while depth > 0 {
+                buffer.clear();
                 let event = reader
                     .read_event_into(&mut buffer)
-                    .map_err(|error| error.to_string())?
-                    .into_owned();
-                buffer.clear();
+                    .map_err(|error| error.to_string())?;
+
+                // Validate and compact the file record as it is copied.
                 match event {
                     Event::Start(value) => {
                         elements.push(is_file_record_formatting_element(
@@ -1575,7 +1622,7 @@ impl StoreOutput {
     fn append_file_record_with_barcode<R: BufRead>(
         &mut self,
         reader: &mut Reader<R>,
-        start: BytesStart<'static>,
+        start: BytesStart<'_>,
         barcode: &str,
     ) -> Result<(i64, i64), String> {
         let offset = self.file_records_position;
@@ -1594,17 +1641,16 @@ impl StoreOutput {
             let mut has_extended_attributes = false;
             let mut buffer = Vec::new();
             while depth > 0 {
+                buffer.clear();
                 let event = reader
                     .read_event_into(&mut buffer)
-                    .map_err(|error| error.to_string())?
-                    .into_owned();
-                buffer.clear();
+                    .map_err(|error| error.to_string())?;
                 match event {
                     Event::Start(value) => {
                         if depth == 1 && is_name(&value, "extendedattributes") {
                             has_extended_attributes = true;
                             writer
-                                .write_event(Event::Start(value.clone()))
+                                .write_event(Event::Start(value))
                                 .map_err(|error| error.to_string())?;
                             copy_extended_attributes_with_barcode(reader, &mut writer, barcode)?;
                         } else {
@@ -1620,7 +1666,7 @@ impl StoreOutput {
                     Event::Empty(value) => {
                         if depth == 1 && is_name(&value, "extendedattributes") {
                             has_extended_attributes = true;
-                            let name = event_name_start(&value);
+                            let name = event_name_start(&value).to_owned();
                             writer
                                 .write_event(Event::Start(value))
                                 .map_err(|error| error.to_string())?;
@@ -1735,11 +1781,10 @@ fn copy_extended_attributes_with_barcode<R: BufRead, W: Write>(
     let mut elements = vec![true];
     let mut buffer = Vec::new();
     while depth > 0 {
+        buffer.clear();
         let event = reader
             .read_event_into(&mut buffer)
-            .map_err(|error| error.to_string())?
-            .into_owned();
-        buffer.clear();
+            .map_err(|error| error.to_string())?;
         match event {
             Event::Start(value) => {
                 elements.push(is_file_record_formatting_element(
@@ -1862,6 +1907,7 @@ impl<'a> StoreCursor<'a> {
 }
 
 struct StoreDirectoryHeader {
+    has_file_bytes: bool,
     scalar_offset: i64,
     scalar_length: i64,
     file_index_offset: i64,
@@ -1917,7 +1963,7 @@ impl MergeDirectoryNormalizer<'_> {
         }
         let scalar_offset = cursor.i64()?;
         let scalar_length = i64::from(cursor.i32()?);
-        let _reserved = cursor.i32()?;
+        let has_file_bytes = cursor.i32()? == DIRECTORY_FILE_BYTES;
         let file_index_offset = cursor.i64()?;
         let file_count = i64::from(cursor.i32()?);
         let directory_index_offset = cursor.i64()?;
@@ -1944,6 +1990,7 @@ impl MergeDirectoryNormalizer<'_> {
             return Err(invalid("invalid merge directory counts or indexes"));
         }
         Ok(StoreDirectoryHeader {
+            has_file_bytes,
             scalar_offset,
             scalar_length,
             file_index_offset,
@@ -2414,7 +2461,7 @@ fn read_store_directory_header(
     }
     let scalar_offset = cursor.i64()?;
     let scalar_length = i64::from(cursor.i32()?);
-    let _reserved = cursor.i32()?;
+    let has_file_bytes = cursor.i32()? == DIRECTORY_FILE_BYTES;
     let file_index_offset = cursor.i64()?;
     let file_count = i64::from(cursor.i32()?);
     let directory_index_offset = cursor.i64()?;
@@ -2440,6 +2487,7 @@ fn read_store_directory_header(
         ));
     }
     Ok(StoreDirectoryHeader {
+        has_file_bytes,
         scalar_offset,
         scalar_length,
         file_index_offset,
@@ -2505,6 +2553,22 @@ fn store_directory_file_bytes(context: &StoreContext, record_offset: i64) -> Res
         return Err(invalid("invalid schema backing file index"));
     }
 
+    // Imported directories can answer this without traversing the XML records.
+    if header.has_file_bytes {
+        let offset = header
+            .scalar_offset
+            .checked_add(header.scalar_length)
+            .ok_or_else(|| invalid("directory byte count offset overflow"))?;
+        let bytes = read_store_at(
+            &context.directory_records,
+            offset,
+            8,
+            "directory byte count",
+        )?;
+        return StoreCursor::new(&bytes).i64();
+    }
+
+    // Older stores and merged chains still need the original checked traversal.
     let count = usize::try_from(header.file_count)
         .map_err(|_| invalid("schema backing file count is too large"))?;
     let mut entry_offset = header.file_index_offset;
@@ -2622,7 +2686,7 @@ impl<'a> StoreSearchReader<'a> {
         }
         let scalar_offset = cursor.i64()?;
         let scalar_length = i64::from(cursor.i32()?);
-        let _reserved = cursor.i32()?;
+        let has_file_bytes = cursor.i32()? == DIRECTORY_FILE_BYTES;
         let file_index_offset = cursor.i64()?;
         let file_count = i64::from(cursor.i32()?);
         let directory_index_offset = cursor.i64()?;
@@ -2648,6 +2712,7 @@ impl<'a> StoreSearchReader<'a> {
             ));
         }
         Ok(StoreDirectoryHeader {
+            has_file_bytes,
             scalar_offset,
             scalar_length,
             file_index_offset,
@@ -2798,7 +2863,7 @@ impl TapeSortReader {
         }
         let scalar_offset = cursor.i64()?;
         let scalar_length = i64::from(cursor.i32()?);
-        let _reserved = cursor.i32()?;
+        let has_file_bytes = cursor.i32()? == DIRECTORY_FILE_BYTES;
         let file_index_offset = cursor.i64()?;
         let file_count = i64::from(cursor.i32()?);
         let directory_index_offset = cursor.i64()?;
@@ -2823,6 +2888,7 @@ impl TapeSortReader {
             ));
         }
         Ok(StoreDirectoryHeader {
+            has_file_bytes,
             scalar_offset,
             scalar_length,
             file_index_offset,
@@ -4298,6 +4364,7 @@ struct DirectoryValues {
 }
 
 struct SchemaParser<R: BufRead> {
+    file_pattern: file_batch::Pattern,
     reader: Reader<R>,
     store: StoreOutput,
     metadata: SchemaMetadata,
@@ -4328,6 +4395,7 @@ struct MergeSourceResult {
 impl<R: BufRead> SchemaParser<R> {
     fn new(reader: Reader<R>, store: StoreOutput) -> Self {
         Self {
+            file_pattern: file_batch::Pattern::default(),
             reader,
             store,
             metadata: SchemaMetadata {
@@ -4347,7 +4415,7 @@ impl<R: BufRead> SchemaParser<R> {
         self
     }
 
-    fn append_file_record(&mut self, value: BytesStart<'static>) -> Result<(i64, i64), String> {
+    fn append_file_record(&mut self, value: BytesStart<'_>) -> Result<(i64, i64), String> {
         if let Some(barcode) = self.barcode.as_deref() {
             self.store
                 .append_file_record_with_barcode(&mut self.reader, value, barcode)
@@ -4360,10 +4428,11 @@ impl<R: BufRead> SchemaParser<R> {
         self.store.append_empty_file(self.barcode.as_deref())
     }
 
-    fn next_event(&mut self, buffer: &mut Vec<u8>) -> Result<Event<'static>, String> {
+    fn next_event<'buf>(&mut self, buffer: &'buf mut Vec<u8>) -> Result<Event<'buf>, String> {
+        // Borrow the event until the next read and reuse the scratch allocation.
+        buffer.clear();
         self.reader
             .read_event_into(buffer)
-            .map(|event| event.into_owned())
             .map_err(|error| error.to_string())
     }
 
@@ -4479,6 +4548,7 @@ impl<R: BufRead> SchemaParser<R> {
 
         let mut state = DirectoryState {
             offset: -1,
+            direct_file_bytes: None,
             selection_index: -1,
             files: IndexChain::default(),
             directories: IndexChain::default(),
@@ -4532,7 +4602,7 @@ impl<R: BufRead> SchemaParser<R> {
 
     fn parse_directory_contents(
         &mut self,
-        start: BytesStart<'static>,
+        start: BytesStart<'_>,
         state: &mut DirectoryState,
     ) -> Result<(), String> {
         if start.is_empty() {
@@ -4541,7 +4611,7 @@ impl<R: BufRead> SchemaParser<R> {
         let mut buffer = Vec::new();
         loop {
             match self.next_event(&mut buffer)? {
-                Event::Start(value) => match event_name_start(&value).as_str() {
+                Event::Start(value) => match event_name_start(&value) {
                     "contents" | "_directory" | "_file" => {
                         self.parse_directory_container(value, state)?
                     }
@@ -4553,7 +4623,7 @@ impl<R: BufRead> SchemaParser<R> {
                     }
                     _ => self.skip_element(value)?,
                 },
-                Event::Empty(value) => match event_name_start(&value).as_str() {
+                Event::Empty(value) => match event_name_start(&value) {
                     "contents" | "_directory" | "_file" => {}
                     "file" => self.append_empty_file(state)?,
                     "directory" => self.append_empty_directory(state)?,
@@ -4579,12 +4649,12 @@ impl<R: BufRead> SchemaParser<R> {
 
     fn parse_index_child(
         &mut self,
-        value: BytesStart<'static>,
+        value: BytesStart<'_>,
         files: &mut IndexChain,
         directories: &mut IndexChain,
     ) -> Result<(), String> {
         let name = event_name_start(&value);
-        match name.as_str() {
+        match name {
             "creator" => {
                 self.metadata.creator = decode_schema_value(self.read_text(value)?);
                 self.metadata.public.present_mask |= PRESENT_CREATOR;
@@ -4665,12 +4735,12 @@ impl<R: BufRead> SchemaParser<R> {
 
     fn parse_index_empty(
         &mut self,
-        value: BytesStart<'static>,
+        value: BytesStart<'_>,
         files: &mut IndexChain,
         directories: &mut IndexChain,
     ) -> Result<(), String> {
         let name = event_name_start(&value);
-        match name.as_str() {
+        match name {
             "dataplacementpolicy" => {
                 self.metadata.public.data_placement_policy = 1;
                 self.metadata.public.present_mask |= PRESENT_DATA_PLACEMENT_POLICY;
@@ -4701,7 +4771,7 @@ impl<R: BufRead> SchemaParser<R> {
 
     fn parse_root_container(
         &mut self,
-        start: BytesStart<'static>,
+        start: BytesStart<'_>,
         files: &mut IndexChain,
         directories: &mut IndexChain,
     ) -> Result<(), String> {
@@ -4714,7 +4784,7 @@ impl<R: BufRead> SchemaParser<R> {
             match self.next_event(&mut buffer)? {
                 Event::Start(value) => {
                     let name = event_name_start(&value);
-                    match name.as_str() {
+                    match name {
                         "file" => {
                             let (offset, length) = self.append_file_record(value)?;
                             let selection = self.store.allocate_selection()?;
@@ -4751,11 +4821,12 @@ impl<R: BufRead> SchemaParser<R> {
         Ok(())
     }
 
-    fn parse_directory(
-        &mut self,
-        start: BytesStart<'static>,
-    ) -> Result<(i64, i64, i64, i64), String> {
+    fn parse_directory(&mut self, start: BytesStart<'_>) -> Result<(i64, i64, i64, i64), String> {
         let mut state = self.store.begin_directory()?;
+        // Merging can splice additional file chains into an existing directory.
+        if self.barcode.is_none() {
+            state.direct_file_bytes = Some(0);
+        }
         let mut values = DirectoryValues::default();
         if !start.is_empty() {
             let mut buffer = Vec::new();
@@ -4763,7 +4834,7 @@ impl<R: BufRead> SchemaParser<R> {
                 match self.next_event(&mut buffer)? {
                     Event::Start(value) => {
                         let name = event_name_start(&value);
-                        match name.as_str() {
+                        match name {
                             "name" => {
                                 values.name = Some(decode_schema_value(self.read_text(value)?))
                             }
@@ -4802,7 +4873,7 @@ impl<R: BufRead> SchemaParser<R> {
                             _ => self.skip_element(value)?,
                         }
                     }
-                    Event::Empty(value) => match event_name_start(&value).as_str() {
+                    Event::Empty(value) => match event_name_start(&value) {
                         "contents" | "_directory" | "_file" => {}
                         "file" => self.append_empty_file(&mut state)?,
                         "directory" => self.append_empty_directory(&mut state)?,
@@ -4835,17 +4906,19 @@ impl<R: BufRead> SchemaParser<R> {
 
     fn parse_directory_container(
         &mut self,
-        start: BytesStart<'static>,
+        start: BytesStart<'_>,
         state: &mut DirectoryState,
     ) -> Result<(), String> {
         if start.is_empty() {
             return Ok(());
         }
+        // The first group can begin immediately after the container opens.
+        self.append_buffered_files(state)?;
         let expected = event_name_start(&start);
         let mut buffer = Vec::new();
         loop {
             match self.next_event(&mut buffer)? {
-                Event::Start(value) => match event_name_start(&value).as_str() {
+                Event::Start(value) => match event_name_start(&value) {
                     "file" => self.append_child_file(value, state)?,
                     "directory" => self.append_child_directory(value, state)?,
                     "contents" | "_directory" | "_file" => {
@@ -4853,7 +4926,7 @@ impl<R: BufRead> SchemaParser<R> {
                     }
                     _ => self.skip_element(value)?,
                 },
-                Event::Empty(value) => match event_name_start(&value).as_str() {
+                Event::Empty(value) => match event_name_start(&value) {
                     "file" => self.append_empty_file(state)?,
                     "directory" => self.append_empty_directory(state)?,
                     "contents" | "_directory" | "_file" => {}
@@ -4879,29 +4952,30 @@ impl<R: BufRead> SchemaParser<R> {
 
     fn append_child_file(
         &mut self,
-        value: BytesStart<'static>,
+        value: BytesStart<'_>,
         state: &mut DirectoryState,
     ) -> Result<(), String> {
+        // Reuse the existing length parser for complex XML still in the writer buffer.
+        // A split record or a parse error leaves this directory on the lazy path.
         let (offset, length) = self.append_file_record(value)?;
-        let selection = self.store.allocate_selection()?;
+        let file_bytes = state.direct_file_bytes.and_then(|_| {
+            let buffer = self.store.file_records.buffer();
+            let start = buffer.len().checked_sub(length as usize)?;
+            parse_file_length_bytes(&buffer[start..]).ok()
+        });
         self.store
-            .append_file_index(&mut state.files, offset, length, selection)?;
-        state.total_file_count += 1;
-        Ok(())
+            .index_child_file(state, offset, length, file_bytes)?;
+        self.append_buffered_files(state)
     }
 
     fn append_empty_file(&mut self, state: &mut DirectoryState) -> Result<(), String> {
         let (offset, length) = self.append_empty_file_record()?;
-        let selection = self.store.allocate_selection()?;
-        self.store
-            .append_file_index(&mut state.files, offset, length, selection)?;
-        state.total_file_count += 1;
-        Ok(())
+        self.store.index_child_file(state, offset, length, Some(0))
     }
 
     fn append_child_directory(
         &mut self,
-        value: BytesStart<'static>,
+        value: BytesStart<'_>,
         state: &mut DirectoryState,
     ) -> Result<(), String> {
         let (offset, selection, total_files, total_directories) = self.parse_directory(value)?;
@@ -4931,7 +5005,7 @@ impl<R: BufRead> SchemaParser<R> {
         Ok((state.offset, state.selection_index, 0, 0))
     }
 
-    fn parse_location(&mut self, start: BytesStart<'static>) -> Result<(u32, u64), String> {
+    fn parse_location(&mut self, start: BytesStart<'_>) -> Result<(u32, u64), String> {
         if start.is_empty() {
             return Ok((0, 0));
         }
@@ -4941,7 +5015,7 @@ impl<R: BufRead> SchemaParser<R> {
         let mut buffer = Vec::new();
         loop {
             match self.next_event(&mut buffer)? {
-                Event::Start(value) => match event_name_start(&value).as_str() {
+                Event::Start(value) => match event_name_start(&value) {
                     "partition" => {
                         partition = parse_partition(&self.read_text(value)?).unwrap_or(0)
                     }
@@ -4969,7 +5043,7 @@ impl<R: BufRead> SchemaParser<R> {
         Ok((partition, start_block))
     }
 
-    fn read_text(&mut self, start: BytesStart<'static>) -> Result<String, String> {
+    fn read_text(&mut self, start: BytesStart<'_>) -> Result<String, String> {
         if start.is_empty() {
             return Ok(String::new());
         }
@@ -4993,7 +5067,7 @@ impl<R: BufRead> SchemaParser<R> {
         Ok(result)
     }
 
-    fn skip_element(&mut self, start: BytesStart<'static>) -> Result<(), String> {
+    fn skip_element(&mut self, start: BytesStart<'_>) -> Result<(), String> {
         if start.is_empty() {
             return Ok(());
         }
@@ -5027,7 +5101,7 @@ fn schema_context_from_file(
 ) -> Result<Box<SchemaContext>, String> {
     let input = File::open(&input_path)
         .map_err(|error| format!("cannot open schema {}: {error}", input_path))?;
-    let reader = Reader::from_reader(BufReader::with_capacity(64 * 1024, input));
+    let reader = Reader::from_reader(BufReader::with_capacity(1024 * 1024, input));
     let parser = SchemaParser::new(reader, StoreOutput::new(&paths)?);
     match parser.parse() {
         Ok(context) => Ok(Box::new(context)),

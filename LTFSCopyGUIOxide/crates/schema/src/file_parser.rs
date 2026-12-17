@@ -20,10 +20,11 @@ impl<R: BufRead> FileParser<R> {
         Self { reader }
     }
 
-    fn next_event(&mut self, buffer: &mut Vec<u8>) -> Result<Event<'static>, String> {
+    fn next_event<'buf>(&mut self, buffer: &'buf mut Vec<u8>) -> Result<Event<'buf>, String> {
+        // Borrow the event until the next read and reuse the scratch allocation.
+        buffer.clear();
         self.reader
             .read_event_into(buffer)
-            .map(|event| event.into_owned())
             .map_err(|error| error.to_string())
     }
 
@@ -266,7 +267,7 @@ impl<R: BufRead> FileParser<R> {
 
     fn parse_first_extent(
         &mut self,
-        start: BytesStart<'static>,
+        start: BytesStart<'_>,
         result: &mut LscStoreFileSummary,
     ) -> Result<(), String> {
         if start.is_empty() {
@@ -316,12 +317,8 @@ impl<R: BufRead> FileParser<R> {
         Ok(())
     }
 
-    fn parse_child(
-        &mut self,
-        value: BytesStart<'static>,
-        result: &mut FileData,
-    ) -> Result<(), String> {
-        match event_name_start(&value).as_str() {
+    fn parse_child(&mut self, value: BytesStart<'_>, result: &mut FileData) -> Result<(), String> {
+        match event_name_start(&value) {
             "name" => result.name = decode_schema_value(self.read_text(value)?),
             "length" => result.length = self.read_text(value)?.trim().parse().unwrap_or(0),
             "readonly" => {
@@ -348,10 +345,10 @@ impl<R: BufRead> FileParser<R> {
 
     fn parse_empty_child(
         &mut self,
-        value: BytesStart<'static>,
+        value: BytesStart<'_>,
         result: &mut FileData,
     ) -> Result<(), String> {
-        match event_name_start(&value).as_str() {
+        match event_name_start(&value) {
             "extendedattributes" | "extentinfo" => {}
             "symlink" => result.symlink = Some(String::new()),
             _ => {}
@@ -359,11 +356,7 @@ impl<R: BufRead> FileParser<R> {
         Ok(())
     }
 
-    fn parse_xattrs(
-        &mut self,
-        start: BytesStart<'static>,
-        result: &mut FileData,
-    ) -> Result<(), String> {
+    fn parse_xattrs(&mut self, start: BytesStart<'_>, result: &mut FileData) -> Result<(), String> {
         if start.is_empty() {
             return Ok(());
         }
@@ -397,7 +390,7 @@ impl<R: BufRead> FileParser<R> {
         Ok(())
     }
 
-    fn parse_xattr(&mut self, start: BytesStart<'static>) -> Result<(String, String), String> {
+    fn parse_xattr(&mut self, start: BytesStart<'_>) -> Result<(String, String), String> {
         if start.is_empty() {
             return Ok((String::new(), String::new()));
         }
@@ -434,7 +427,7 @@ impl<R: BufRead> FileParser<R> {
 
     fn parse_extents(
         &mut self,
-        start: BytesStart<'static>,
+        start: BytesStart<'_>,
         result: &mut FileData,
     ) -> Result<(), String> {
         if start.is_empty() {
@@ -470,7 +463,7 @@ impl<R: BufRead> FileParser<R> {
         Ok(())
     }
 
-    fn parse_extent(&mut self, start: BytesStart<'static>) -> Result<LscExtent, String> {
+    fn parse_extent(&mut self, start: BytesStart<'_>) -> Result<LscExtent, String> {
         if start.is_empty() {
             return Ok(LscExtent::default());
         }
@@ -480,8 +473,8 @@ impl<R: BufRead> FileParser<R> {
             match self.next_event(&mut buffer)? {
                 Event::Start(value) => {
                     let name = event_name_start(&value);
-                    let text = self.read_text(value)?;
-                    match name.as_str() {
+                    let text = self.read_text(value.borrow())?;
+                    match name {
                         "fileoffset" => result.file_offset = text.trim().parse().unwrap_or(0),
                         "partition" => result.partition = parse_partition(&text).unwrap_or(0),
                         "startblock" => result.start_block = text.trim().parse().unwrap_or(0),
@@ -509,7 +502,7 @@ impl<R: BufRead> FileParser<R> {
         Ok(result)
     }
 
-    fn read_text(&mut self, start: BytesStart<'static>) -> Result<String, String> {
+    fn read_text(&mut self, start: BytesStart<'_>) -> Result<String, String> {
         if start.is_empty() {
             return Ok(String::new());
         }
@@ -533,7 +526,7 @@ impl<R: BufRead> FileParser<R> {
         Ok(result)
     }
 
-    fn skip_element(&mut self, start: BytesStart<'static>) -> Result<(), String> {
+    fn skip_element(&mut self, start: BytesStart<'_>) -> Result<(), String> {
         if start.is_empty() {
             return Ok(());
         }
