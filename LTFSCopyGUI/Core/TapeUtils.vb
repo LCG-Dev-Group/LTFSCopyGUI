@@ -251,6 +251,11 @@ Public Class TapeUtils
     <XmlIgnore>
     Public Shared Property DriveHandle As New SerializableDictionary(Of String, IntPtr)
     Public Shared Function OpenTapeDrive(TapeDrive As String, ByRef handle As IntPtr) As Boolean
+        Return OpenTapeDrive(TapeDrive, handle, createImage:=False)
+    End Function
+
+    ' Only a Writer opening a new image may create it. Device probes must stay read-only.
+    Friend Shared Function OpenTapeDrive(TapeDrive As String, ByRef handle As IntPtr, createImage As Boolean) As Boolean
         handle = IntPtr.Zero
         Dim operationScope As IDisposable = SCSILockManager.EnterOperation(TapeDrive)
         If operationScope Is Nothing Then
@@ -268,7 +273,7 @@ Public Class TapeUtils
                 If DriveOpenCount(TapeDrive) = 0 Then
                     Select Case DriverTypeSetting
                         Case DriverType.TapeStream
-                            If File.Exists(TapeDrive) Then
+                            If File.Exists(TapeDrive) OrElse (createImage AndAlso TapeDrive.EndsWith(".lcgidx", StringComparison.OrdinalIgnoreCase)) Then
                                 Dim vt As New TapeImage(TapeDrive)
                                 handle = New IntPtr(vt.GetHashCode())
                                 TapeStreamMapping.MappingTable.Add(handle, vt)
@@ -6992,6 +6997,10 @@ Public Class TapeUtils
         Return WriteFileMark(handle, 1)
     End Function
     Public Shared Function WriteFileMark(handle As IntPtr, ByVal Number As UInteger) As Byte()
+        Return WriteFileMark(handle, Number, requireSuccess:=False)
+    End Function
+
+    Friend Shared Function WriteFileMark(handle As IntPtr, ByVal Number As UInteger, requireSuccess As Boolean) As Byte()
         Dim sense(63) As Byte
         Select Case DriverTypeSetting
             Case DriverType.TapeStream
@@ -7000,15 +7009,19 @@ Public Class TapeUtils
                 If ts Is Nothing Then
                     sense = TapeImage.SenseData.NotPresent
                     Return sense
+                ElseIf requireSuccess AndAlso ts.WriteProtect Then
+                    Throw New IOException(LTFSWriter.ShellText("ShellIndexUnconfirmed"))
                 Else
                     ts.WriteFilemark(CInt(Number))
                 End If
             Case Else
-                SendSCSICommandUnmanaged(handle, {&H10, CByte(Math.Min(Number, 1)), CByte(Number >> 16 And &HFF), CByte(Number >> 8 And &HFF), CByte(Number And &HFF), 0}, {}, 1,
+                ' Flush is a zero-count file mark. Its transport result is independent of sense.
+                Dim success = SendSCSICommandUnmanaged(handle, {&H10, CByte(Math.Min(Number, 1)), CByte(Number >> 16 And &HFF), CByte(Number >> 8 And &HFF), CByte(Number And &HFF), 0}, {}, 1,
                                 Function(senseData As Byte()) As Boolean
                                     sense = senseData
                                     Return True
                                 End Function)
+                If requireSuccess AndAlso Not success Then Throw New Win32Exception(LastWin32Error)
         End Select
         Return sense
     End Function

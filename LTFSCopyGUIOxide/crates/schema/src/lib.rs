@@ -26,6 +26,8 @@ use file_parser::{
 };
 
 mod serialization;
+#[cfg(windows)]
+pub mod shell;
 use serialization::{
     file_data_from_input, new_xml_writer, serialize_file, write_fragment, write_xml_element,
     write_xml_text,
@@ -1029,8 +1031,8 @@ impl StoreOutput {
         self.file_index_data
             .extend_from_slice(&selection_index.to_le_bytes());
         if chain.last >= 0 {
-            let position = usize::try_from(chain.last)
-                .map_err(|_| invalid("file index offset is too large"))?;
+            let position =
+                usize::try_from(chain.last).map_err(|_| invalid("file index offset is too large"))?;
             let end = position
                 .checked_add(8)
                 .ok_or_else(|| invalid("file index offset overflow"))?;
@@ -1242,9 +1244,10 @@ impl StoreOutput {
             let record_length_usize = usize::try_from(record_length)
                 .map_err(|_| invalid("merge source file record is too large"))?;
             source_file_records
-                .seek(SeekFrom::Start(u64::try_from(record_offset).map_err(
-                    |_| invalid("invalid merge source file record offset"),
-                )?))
+                .seek(SeekFrom::Start(
+                    u64::try_from(record_offset)
+                        .map_err(|_| invalid("invalid merge source file record offset"))?,
+                ))
                 .map_err(|error| format!("cannot seek merge source file record: {error}"))?;
             let mut record = vec![0u8; record_length_usize];
             source_file_records
@@ -1564,8 +1567,7 @@ impl StoreOutput {
                 }
             }
         }
-        let length =
-            i64::try_from(sink.written).map_err(|_| invalid("file record is too large"))?;
+        let length = i64::try_from(sink.written).map_err(|_| invalid("file record is too large"))?;
         self.file_records_position += length;
         Ok((offset, length))
     }
@@ -1669,8 +1671,7 @@ impl StoreOutput {
                 }
             }
         }
-        let length =
-            i64::try_from(sink.written).map_err(|_| invalid("file record is too large"))?;
+        let length = i64::try_from(sink.written).map_err(|_| invalid("file record is too large"))?;
         self.file_records_position += length;
         Ok((offset, length))
     }
@@ -1854,8 +1855,8 @@ impl<'a> StoreCursor<'a> {
             return Err(invalid("invalid schema backing string length"));
         }
         let bytes = self.take(length as usize)?;
-        let value = str::from_utf8(bytes)
-            .map_err(|_| invalid("schema backing string is not valid UTF-8"))?;
+        let value =
+            str::from_utf8(bytes).map_err(|_| invalid("schema backing string is not valid UTF-8"))?;
         Ok(Some(value.to_owned()))
     }
 }
@@ -2120,9 +2121,10 @@ impl MergeDirectoryNormalizer<'_> {
             return Err(invalid("merge directory scalar record is truncated"));
         }
         self.directory_records
-            .seek(SeekFrom::Start(u64::try_from(uid_offset).map_err(
-                |_| invalid("invalid merge directory scalar offset"),
-            )?))
+            .seek(SeekFrom::Start(
+                u64::try_from(uid_offset)
+                    .map_err(|_| invalid("invalid merge directory scalar offset"))?,
+            ))
             .map_err(|error| format!("cannot seek merge directory file UID: {error}"))?;
         self.directory_records
             .write_all(&file_uid.to_le_bytes())
@@ -2170,9 +2172,10 @@ impl MergeDirectoryNormalizer<'_> {
             "merge directory total directory count",
         )?;
         self.directory_records
-            .seek(SeekFrom::Start(u64::try_from(record_offset).map_err(
-                |_| invalid("invalid merge directory record offset"),
-            )?))
+            .seek(SeekFrom::Start(
+                u64::try_from(record_offset)
+                    .map_err(|_| invalid("invalid merge directory record offset"))?,
+            ))
             .map_err(|error| format!("cannot seek merge directory header: {error}"))?;
         self.directory_records
             .write_all(&bytes)
@@ -2322,14 +2325,14 @@ impl MergeDirectoryNormalizer<'_> {
         let mut directories =
             self.read_directory_chain(header.directory_index_offset, header.directory_count)?;
         self.normalize_directory_chain(&mut directories)?;
-        let direct_file_count = i64::try_from(files.count)
-            .map_err(|_| invalid("too many files in merged directory"))?;
+        let direct_file_count =
+            i64::try_from(files.count).map_err(|_| invalid("too many files in merged directory"))?;
         let (total_files, total_directories) =
             self.calculate_directory_totals(direct_file_count, &directories)?;
 
         header.file_index_offset = files.first;
-        header.file_count = i64::try_from(files.count)
-            .map_err(|_| invalid("too many files in merged directory"))?;
+        header.file_count =
+            i64::try_from(files.count).map_err(|_| invalid("too many files in merged directory"))?;
         header.directory_index_offset = directories.first;
         header.directory_count = i64::try_from(directories.count)
             .map_err(|_| invalid("too many directories in merged directory"))?;
@@ -2766,8 +2769,7 @@ impl TapeSortReader {
         }
         let offset =
             usize::try_from(offset).map_err(|_| invalid(format!("invalid {label} offset")))?;
-        let length =
-            usize::try_from(length).map_err(|_| invalid(format!("{label} is too large")))?;
+        let length = usize::try_from(length).map_err(|_| invalid(format!("{label} is too large")))?;
         let end = offset
             .checked_add(length)
             .ok_or_else(|| invalid(format!("{label} range overflow")))?;
@@ -3540,16 +3542,15 @@ fn directory_sort_run_path(output_path: &Path, is_file: bool) -> PathBuf {
         .map(|value| value.as_nanos())
         .unwrap_or_default();
     let kind = if is_file { "file" } else { "directory" };
-    output_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(format!(
+    output_path.parent().unwrap_or_else(|| Path::new(".")).join(
+        format!(
             "ltfscopy_directory_sort_{}_{}_{}_{}.run",
             std::process::id(),
             timestamp,
             sequence,
             kind
-        ))
+        ),
+    )
 }
 
 fn write_directory_sort_entry<W: Write>(

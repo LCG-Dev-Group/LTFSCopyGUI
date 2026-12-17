@@ -128,7 +128,7 @@ fn query_seek_penalty(handle: HANDLE) -> Option<bool> {
     (succeeded != 0
         && returned as usize
             > std::mem::offset_of!(DEVICE_SEEK_PENALTY_DESCRIPTOR, IncursSeekPenalty))
-    .then_some(descriptor.IncursSeekPenalty)
+    .then_some(descriptor.IncursSeekPenalty != 0)
 }
 
 #[repr(C)]

@@ -7,9 +7,8 @@ use std::io::BufRead;
 use std::io::Cursor;
 
 use super::{
-    FileData, LscExtent, LscStoreFileSummary, decode_cdata, decode_general_ref,
-    decode_schema_value, decode_text, event_name_end, event_name_start, invalid, is_name,
-    parse_bool, parse_partition,
+    FileData, LscExtent, LscStoreFileSummary, decode_cdata, decode_general_ref, decode_schema_value,
+    decode_text, event_name_end, event_name_start, invalid, is_name, parse_bool, parse_partition,
 };
 
 pub(super) struct FileParser<R: BufRead> {

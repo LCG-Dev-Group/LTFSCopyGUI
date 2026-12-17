@@ -1,0 +1,11 @@
+[package]
+name = "ltfs-shell-api"
+version = "0.1.0"
+edition.workspace = true
+rust-version = "1.100"
+
+[dependencies]
+libloading.workspace = true
+rkyv.workspace = true
+windows-registry.workspace = true
+windows = { workspace = true, features = ["Win32_System_LibraryLoader", "Win32_System_Threading"] }

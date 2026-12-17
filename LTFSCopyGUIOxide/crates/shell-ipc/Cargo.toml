@@ -1,0 +1,28 @@
+[package]
+name = "ltfs-shell-ipc"
+version = "0.1.0"
+edition.workspace = true
+rust-version = "1.100"
+
+[lib]
+name = "ltfs_shell_ipc"
+crate-type = ["cdylib"]
+
+[dependencies]
+ltfs-shell-api.workspace = true
+windows-registry.workspace = true
+
+# Pipe security and overlapped I/O.
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

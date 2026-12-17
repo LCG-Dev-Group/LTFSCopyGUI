@@ -9,7 +9,7 @@ name = "ltfscopy_schema"
 crate-type = ["rlib"]
 
 [dependencies]
-hashbrown = { workspace = true }
-quick-xml = { workspace = true }
-rayon = { workspace = true }
-memmap2 = { workspace = true }
+hashbrown.workspace = true
+quick-xml.workspace = true
+rayon.workspace = true
+memmap2.workspace = true

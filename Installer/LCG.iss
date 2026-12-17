@@ -33,6 +33,7 @@
 #define InternalBuild Copy(BuildLine, Pos(BuildMarker, BuildLine) + Len(BuildMarker) + 1, Len(BuildLine) - Pos(BuildMarker, BuildLine) - Len(BuildMarker) - 1)
 
 [Setup]
+MinVersion=6.3
 AppId={{DBC4887A-8A7A-11F1-BAE5-325096B39F47}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}

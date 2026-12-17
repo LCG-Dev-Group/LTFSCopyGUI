@@ -346,6 +346,7 @@
     <Compile Include="Forms\SCSIGUI\ScsiModels.vb" />
     <Compile Include="Forms\SCSIGUI\XmlTemplateStore.vb" />
     <Compile Include="Services\FTPService.vb" />
+    <Compile Include="Services\ShellFolderMount.vb" />
     <Compile Include="Forms\HashTaskWindow.Designer.vb">
       <DependentUpon>HashTaskWindow.vb</DependentUpon>
     </Compile>
@@ -444,6 +445,10 @@
       <DependentUpon>LTFSConfigurator.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Forms\LTFSWriter.en.resx">
+      <DependentUpon>LTFSWriter.vb</DependentUpon>
+      <SubType>Designer</SubType>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Forms\LTFSWriter.zh-Hant.resx">
       <DependentUpon>LTFSWriter.vb</DependentUpon>
       <SubType>Designer</SubType>
     </EmbeddedResource>
@@ -550,9 +555,10 @@
     <OxideCargoOutputDirectory Condition="'$(Configuration)' == 'Debug'">debug</OxideCargoOutputDirectory>
   </PropertyGroup>
   <Target Name="BuildOxideNative" AfterTargets="Build">
-    <Exec Command="cargo +nightly build -Z build-std=std,panic_abort --target x86_64-win7-windows-msvc --profile $(OxideCargoProfile) --lib -p ltfscopy-oxide --manifest-path &quot;$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\Cargo.toml&quot;" WorkingDirectory="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide" />
-    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\target\x86_64-win7-windows-msvc\$(OxideCargoOutputDirectory)\ltfscopy_oxide.dll" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\target\x86_64-win7-windows-msvc\$(OxideCargoOutputDirectory)\ltfscopy_oxide.pdb" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="Exists('$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\target\x86_64-win7-windows-msvc\$(OxideCargoOutputDirectory)\ltfscopy_oxide.pdb')" />
+    <Exec Command="cargo build --locked --target x86_64-pc-windows-msvc --profile $(OxideCargoProfile) --lib -p ltfscopy-oxide -p ltfs-shell-ipc --manifest-path &quot;$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\Cargo.toml&quot;" WorkingDirectory="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\target\x86_64-pc-windows-msvc\$(OxideCargoOutputDirectory)\ltfs_shell_ipc.dll" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\target\x86_64-pc-windows-msvc\$(OxideCargoOutputDirectory)\ltfscopy_oxide.dll" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\target\x86_64-pc-windows-msvc\$(OxideCargoOutputDirectory)\ltfscopy_oxide.pdb" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="Exists('$(MSBuildProjectDirectory)\..\LTFSCopyGUIOxide\target\x86_64-pc-windows-msvc\$(OxideCargoOutputDirectory)\ltfscopy_oxide.pdb')" />
   </Target>
   <PropertyGroup>
     <PreBuildEvent>"$(ProjectDir)Build\BuildVersionPropagator.exe" "$(ProjectDir)Build\Build.vb"</PreBuildEvent>

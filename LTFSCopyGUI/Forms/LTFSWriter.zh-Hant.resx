@@ -1509,4 +1509,202 @@
   <data name="增强Tar元数据ToolStripMenuItem.Text" xml:space="preserve">
     <value>寫入 tar 中繼資料索引</value>
   </data>
+  <data name="挂载到资源管理器ToolStripMenuItem.Text" xml:space="preserve">
+    <value>掛載到檔案總管</value>
+  </data>
+  <data name="挂载到资源管理器ToolStripMenuItem.ToolTipText" xml:space="preserve">
+    <value>在檔案總管中顯示目前的磁帶。未連接磁帶機時僅可瀏覽索引。</value>
+  </data>
+  <data name="ShellOpen" xml:space="preserve">
+    <value>開啟</value>
+  </data>
+  <data name="ShellCopy" xml:space="preserve">
+    <value>複製</value>
+  </data>
+  <data name="ShellCut" xml:space="preserve">
+    <value>剪下</value>
+  </data>
+  <data name="ShellPaste" xml:space="preserve">
+    <value>貼上</value>
+  </data>
+  <data name="ShellExport" xml:space="preserve">
+    <value>擷取...</value>
+  </data>
+  <data name="ShellImport" xml:space="preserve">
+    <value>匯入...</value>
+  </data>
+  <data name="ShellDelete" xml:space="preserve">
+    <value>刪除</value>
+  </data>
+  <data name="ShellRename" xml:space="preserve">
+    <value>重新命名</value>
+  </data>
+  <data name="ShellNewfolder" xml:space="preserve">
+    <value>新增資料夾</value>
+  </data>
+  <data name="ShellExtracthere" xml:space="preserve">
+    <value>擷取到這裡</value>
+  </data>
+  <data name="ShellBrowseOnly" xml:space="preserve">
+    <value>{0} (僅供瀏覽)</value>
+  </data>
+  <data name="ShellNoIndex" xml:space="preserve">
+    <value>尚未載入磁帶索引。</value>
+  </data>
+  <data name="ShellPreparing" xml:space="preserve">
+    <value>正在準備檔案總管索引…</value>
+  </data>
+  <data name="ShellCreateFailed" xml:space="preserve">
+    <value>無法建立檔案總管索引。</value>
+  </data>
+  <data name="ShellOperationFailed" xml:space="preserve">
+    <value>檔案總管操作失敗。</value>
+  </data>
+  <data name="ShellBusy" xml:space="preserve">
+    <value>來源選取項目已失效或磁帶機忙碌中，未開始複製。</value>
+  </data>
+  <data name="ShellRefreshFailed" xml:space="preserve">
+    <value>無法重新整理檔案總管：{0}</value>
+  </data>
+  <data name="ShellDeleteCancelled" xml:space="preserve">
+    <value>已取消刪除來源檔案。</value>
+  </data>
+  <data name="ShellEntryGone" xml:space="preserve">
+    <value>索引項目已不存在。</value>
+  </data>
+  <data name="ShellInvalidSelection" xml:space="preserve">
+    <value>選取項目無效。</value>
+  </data>
+  <data name="ShellSelectionGone" xml:space="preserve">
+    <value>選取的項目已不存在。</value>
+  </data>
+  <data name="ShellImportTitle" xml:space="preserve">
+    <value>匯入至磁帶</value>
+  </data>
+  <data name="ShellClosed" xml:space="preserve">
+    <value>來源已卸載或操作已取消，已保留來源磁帶上的檔案。</value>
+  </data>
+  <data name="ShellNotEditable" xml:space="preserve">
+    <value>磁帶機無法使用或有待寫入的檔案，未變更磁帶索引。</value>
+  </data>
+  <data name="ShellTapeChanged" xml:space="preserve">
+    <value>磁帶已變更。</value>
+  </data>
+  <data name="ShellNotCommitted" xml:space="preserve">
+    <value>無法確認索引更新是否完成：{0}</value>
+  </data>
+  <data name="ShellDeletePrompt" xml:space="preserve">
+    <value>要從磁帶索引中刪除選取的 {0} 個項目嗎？</value>
+  </data>
+  <data name="ShellBadName" xml:space="preserve">
+    <value>名稱無效或已存在：{0}</value>
+  </data>
+  <data name="ShellSourceChanged" xml:space="preserve">
+    <value>目的端已儲存，但來源索引已變更，已保留來源檔案。</value>
+  </data>
+  <data name="ShellNested" xml:space="preserve">
+    <value>無法將資料夾放入自身或其子資料夾。</value>
+  </data>
+  <data name="ShellExists" xml:space="preserve">
+    <value>目的端已存在：{0}</value>
+  </data>
+  <data name="ShellCopyName" xml:space="preserve">
+    <value>{0} - 複本 ({1}){2}</value>
+  </data>
+  <data name="ShellCaption" xml:space="preserve">
+    <value>確認</value>
+  </data>
+  <data name="ShellFolderName" xml:space="preserve">
+    <value>資料夾名稱</value>
+  </data>
+  <data name="ShellItemName" xml:space="preserve">
+    <value>新名稱</value>
+  </data>
+  <data name="复制到另一磁带ToolStripMenuItem.Text" xml:space="preserve">
+    <value>複製到另一卷磁帶    Ctrl+C</value>
+  </data>
+  <data name="复制到另一磁带ToolStripMenuItem1.Text" xml:space="preserve">
+    <value>複製到另一卷磁帶    Ctrl+C</value>
+  </data>
+  <data name="剪切目录ToolStripMenuItem.Text" xml:space="preserve">
+    <value>剪下資料夾    Ctrl+X</value>
+  </data>
+  <data name="剪切文件ToolStripMenuItem.Text" xml:space="preserve">
+    <value>剪下檔案    Ctrl+X</value>
+  </data>
+  <data name="粘贴选中ToolStripMenuItem.Text" xml:space="preserve">
+    <value>貼上選取項目    Ctrl+V</value>
+  </data>
+  <data name="粘贴选中ToolStripMenuItem1.Text" xml:space="preserve">
+    <value>貼上選取項目    Ctrl+V</value>
+  </data>
+  <data name="挂载盘符只读ToolStripMenuItem.Text" xml:space="preserve">
+    <value>掛載磁碟機代號（唯讀）</value>
+  </data>
+  <data name="数据ToolStripMenuItem.Text" xml:space="preserve">
+    <value>資料</value>
+  </data>
+  <data name="ShellReadSkipped" xml:space="preserve">
+    <value>部分檔案已略過或讀取錯誤尚未解決，已保留來源磁帶上的所有檔案。</value>
+  </data>
+  <data name="ShellDuplicateSource" xml:space="preserve">
+    <value>來源路徑重複：{0}</value>
+  </data>
+  <data name="ShellChangedFile" xml:space="preserve">
+    <value>已停止刪除。來源檔案已變更或尚未寫入：{0}</value>
+  </data>
+  <data name="ShellIncompleteWrite" xml:space="preserve">
+    <value>寫入未完成，已保留本機來源檔案。</value>
+  </data>
+  <data name="ShellChangedSelection" xml:space="preserve">
+    <value>本機選取項目已變更，已保留來源檔案。</value>
+  </data>
+  <data name="ShellNoWriteStatus" xml:space="preserve">
+    <value>磁帶機未傳回寫入狀態。</value>
+  </data>
+  <data name="ShellEarlyEnd" xml:space="preserve">
+    <value>寫入完成前已到達檔案結尾。</value>
+  </data>
+  <data name="ShellEmptyIndex" xml:space="preserve">
+    <value>索引檔案是空的。</value>
+  </data>
+  <data name="ShellIndexUnconfirmed" xml:space="preserve">
+    <value>無法確認索引是否已寫入。</value>
+  </data>
+  <data name="ShellDuplicateTarget" xml:space="preserve">
+    <value>目的端存在多個同名檔案：{0}</value>
+  </data>
+  <data name="ShellAddFailed" xml:space="preserve">
+    <value>無法加入部分檔案，已保留來源檔案。請檢查寫入佇列。</value>
+  </data>
+  <data name="ShellPartialExtract" xml:space="preserve">
+    <value>無法完整擷取 {0}，請改用複製。已保留來源磁帶上的檔案。</value>
+  </data>
+  <data name="ShellDataGap" xml:space="preserve">
+    <value>{0} 的資料範圍不連續，已保留來源磁帶上的檔案。</value>
+  </data>
+  <data name="ShellMissingRange" xml:space="preserve">
+    <value>{0} 的資料範圍不完整，請改用複製。已保留來源磁帶上的檔案。</value>
+  </data>
+  <data name="ShellIndexWriteFailed" xml:space="preserve">
+    <value>寫入索引分割區失敗：{0}</value>
+  </data>
+  <data name="ShellSkipped" xml:space="preserve">
+    <value>部分檔案已略過或未完成，已保留來源檔案。</value>
+  </data>
+  <data name="ShellQueueBusy" xml:space="preserve">
+    <value>目的端寫入佇列正在使用中。</value>
+  </data>
+  <data name="ShellSkippedAll" xml:space="preserve">
+    <value>所有檔案均已略過，未開始寫入，已保留來源檔案。</value>
+  </data>
+  <data name="ShellSkippedNames" xml:space="preserve">
+    <value>已略過 {0} 個同名檔案，已保留來源檔案。</value>
+  </data>
+  <data name="ShellFolderConflict" xml:space="preserve">
+    <value>目的端的檔案佔用了資料夾路徑：{0}</value>
+  </data>
+  <data name="ShellFragmentMove" xml:space="preserve">
+    <value>{0} 是檔案片段，無法移至另一卷磁帶。請改用複製。</value>
+  </data>
 </root>

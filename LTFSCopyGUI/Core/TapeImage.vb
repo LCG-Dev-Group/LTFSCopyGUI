@@ -290,12 +290,10 @@ Public Class TapeImage
         For i As Integer = 0 To PartitionCount - 1
             Dim imgfilename As String = If(Me.Compressed, $"{name}.{i}.lcgimg.zst", $"{name}.{i}.lcgimg")
             PartitionMappingFile.Add(i, imgfilename)
-            File.Create(Path.Combine(idxPath, imgfilename)).Close()
-            Dim streamtoadd As Stream
+            ' An existing partition may be the only remaining copy of a missing descriptor's data.
+            Dim streamtoadd As Stream = New FileStream(Path.Combine(idxPath, imgfilename), FileMode.CreateNew)
             If Me.Compressed Then
-                streamtoadd = New ZstdSharp.CompressionStream(New FileStream(Path.Combine(idxPath, imgfilename), FileMode.Open), 9, leaveOpen:=False)
-            Else
-                streamtoadd = New FileStream(Path.Combine(idxPath, imgfilename), FileMode.Open)
+                streamtoadd = New ZstdSharp.CompressionStream(streamtoadd, 9, leaveOpen:=False)
             End If
             PartitionMappingStream.Add(i, streamtoadd)
             ValidLength.Add(i, 0)
@@ -1254,6 +1252,25 @@ Public Class TapeImage
         End If
     End Sub
 
+    ' DirectCopy supplies physical partition and block numbers. Sequential reads need no seek.
+    Friend Function ReadDirectCopyBlock(partition As Byte, block As ULong, buffer As IntPtr, capacity As UInteger) As Integer
+        Try
+            Dim sense As Byte() = Nothing
+            If Position.PartitionNumber <> partition Then ChangePartition(partition, sense)
+            If Position.PartitionNumber <> partition Then Return -1
+            If Position.BlockNumber <> block Then LocateByBlock(CLng(block), sense)
+            If Position.BlockNumber <> block Then Return -1
+
+            ' Never let a file mark, a failed read or an exception cross the native boundary as data.
+            Dim data = ReadBlock(sense)
+            If data.Length = 0 OrElse data.Length > capacity OrElse Position.BlockNumber <> block + 1UL Then Return -1
+            Runtime.InteropServices.Marshal.Copy(data, 0, buffer, data.Length)
+            Return data.Length
+        Catch ex As Exception
+            Return -1
+        End Try
+    End Function
+
     Public Function ReadBlock(ByRef sense As Byte()) As Byte()
         If CurrentFileOffset + BlockHeaderLen > CurrentStreamValidLength Then
             sense = SenseData.EOD
@@ -1267,7 +1284,7 @@ Public Class TapeImage
             CurrentStream.Position = CurrentFileOffset
         End If
         Dim BlockHeader(BlockHeaderLen - 1) As Byte
-        CurrentStream.Read(BlockHeader, 0, BlockHeaderLen)
+        If CurrentStream.Read(BlockHeader, 0, BlockHeaderLen) <> BlockHeaderLen Then Throw New EndOfStreamException()
         CurrentIntraSetBlockOffset += BlockHeaderLen
         Dim blocknum As ULong = GetULong(BlockHeader.Take(8).ToArray())
         Dim blocklen As Integer = GetInteger(BlockHeader.Skip(8).Take(4).ToArray())
@@ -1306,7 +1323,7 @@ Public Class TapeImage
                 CurrentStream_SeekIfNeeded(CurrentFileOffset)
             End If
             Dim readlen As Integer = Math.Min(residue, CurrentSetResidueBytes)
-            CurrentStream.Read(result, blocklen - residue, readlen)
+            If CurrentStream.Read(result, blocklen - residue, readlen) <> readlen Then Throw New EndOfStreamException()
             CurrentIntraSetBlockOffset += readlen
             residue -= readlen
         End While

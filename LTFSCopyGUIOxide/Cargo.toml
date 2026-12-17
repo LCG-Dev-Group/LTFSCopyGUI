@@ -8,39 +8,59 @@ name = "ltfscopy_oxide"
 crate-type = ["cdylib"]
 
 [dependencies]
-ltfscopy-fastreader = { path = "crates/fastreader" }
-ltfscopy-schema = { path = "crates/schema" }
+jiff.workspace = true
+ltfscopy-fastreader.workspace = true
+ltfscopy-schema.workspace = true
+ltfs-shell-api.workspace = true
+ltfs-shell-folder.workspace = true
+windows-registry.workspace = true
+windows = { workspace = true, features = [
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+] }
 
 [workspace]
-members = ["crates/fastreader", "crates/schema"]
+members = ["crates/fastreader", "crates/schema", "crates/shell-folder", "crates/shell-api", "crates/shell-ipc"]
 resolver = "3"
 
 [workspace.package]
 edition = "2024"
 
 [workspace.dependencies]
-blake3 = "1.8"
-crc32fast = "1.5"
-md-5 = "0.11"
+# Local crates shared by the native DLLs.
+ltfscopy-fastreader = { path = "crates/fastreader" }
+ltfscopy-schema = { path = "crates/schema" }
+ltfs-shell-api = { path = "crates/shell-api" }
+ltfs-shell-folder = { path = "crates/shell-folder" }
+
+# File I/O and hashing.
+blake3 = "1.8.9"
+crc32fast = "1.5.6"
+md-5 = "0.11.0"
+memmap2 = "0.9.12"
 mimalloc = "0.1.52"
-rustc-hash = "2.1"
-sha1 = "0.11"
-sha2 = "0.11"
-xxhash-rust = { version = "0.8", features = ["xxh3"] }
-windows-sys = { version = "0.61", features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_Storage_FileSystem",
-    "Win32_Storage_IscsiDisc",
-    "Win32_System_IO",
-    "Win32_System_Ioctl",
-    "Win32_System_Memory",
-    "Win32_System_Threading",
-] }
-hashbrown = "0.17.1"
+rustc-hash = "2.1.5"
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+
+# Index parsing and serialization.
+jiff = { version = "1.1.1", default-features = false }
+hashbrown = "0.17.2"
 quick-xml = { version = "0.42.0", default-features = false }
 rayon = "1.12.0"
-memmap2 = "0.9.11"
+
+# Keep the archive layout identical for the shell and IPC protocol.
+rkyv = { version = "0.8.18", features = ["unaligned", "little_endian", "pointer_width_32"] }
+
+# Each crate selects only the Windows APIs it uses.
+libloading = "0.9.1"
+windows = "0.101.0"
+windows-core = "0.101.0"
+windows-registry = "0.101.0"
+windows-sys = "0.101.0"
 
 [profile.release]
 lto = true

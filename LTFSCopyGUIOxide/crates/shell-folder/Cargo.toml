@@ -1,0 +1,41 @@
+[package]
+name = "ltfs-shell-folder"
+version = "0.1.0"
+edition.workspace = true
+rust-version = "1.100"
+
+[lib]
+name = "ltfs_shell_folder"
+crate-type = ["rlib"]
+
+[dependencies]
+ltfs-shell-api.workspace = true
+rkyv.workspace = true
+windows-core.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+
+    # Clipboard, drag-and-drop and Explorer integration.
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_System_SystemServices",
+    "Win32_System_Variant",
+    "Win32_UI_Controls",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+non_snake_case = "allow"

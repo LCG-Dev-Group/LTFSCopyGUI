@@ -2440,4 +2440,196 @@
         jq1j6/j/0/H/AnU44wBriU+yAAAAAElFTkSuQmCC
 </value>
   </data>
+  <data name="挂载到资源管理器ToolStripMenuItem.Text" xml:space="preserve">
+    <value>Mount in File Explorer</value>
+  </data>
+  <data name="挂载到资源管理器ToolStripMenuItem.ToolTipText" xml:space="preserve">
+    <value>Show this tape in File Explorer. Without a connected drive, you can only browse the index.</value>
+  </data>
+  <data name="ShellName" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="ShellSize" xml:space="preserve">
+    <value>Size</value>
+  </data>
+  <data name="ShellModified" xml:space="preserve">
+    <value>Date modified</value>
+  </data>
+  <data name="ShellCreated" xml:space="preserve">
+    <value>Date created</value>
+  </data>
+  <data name="ShellAccessed" xml:space="preserve">
+    <value>Date accessed</value>
+  </data>
+  <data name="ShellProperties" xml:space="preserve">
+    <value>Properties</value>
+  </data>
+  <data name="ShellOpen" xml:space="preserve">
+    <value>Open</value>
+  </data>
+  <data name="ShellCopy" xml:space="preserve">
+    <value>Copy</value>
+  </data>
+  <data name="ShellCut" xml:space="preserve">
+    <value>Cut</value>
+  </data>
+  <data name="ShellPaste" xml:space="preserve">
+    <value>Paste</value>
+  </data>
+  <data name="ShellExport" xml:space="preserve">
+    <value>Extract...</value>
+  </data>
+  <data name="ShellImport" xml:space="preserve">
+    <value>Import...</value>
+  </data>
+  <data name="ShellDelete" xml:space="preserve">
+    <value>Delete</value>
+  </data>
+  <data name="ShellRename" xml:space="preserve">
+    <value>Rename</value>
+  </data>
+  <data name="ShellNewfolder" xml:space="preserve">
+    <value>New folder</value>
+  </data>
+  <data name="ShellExtracthere" xml:space="preserve">
+    <value>Extract here</value>
+  </data>
+  <data name="ShellBrowseOnly" xml:space="preserve">
+    <value>{0} (browse only)</value>
+  </data>
+  <data name="ShellNoIndex" xml:space="preserve">
+    <value>No tape index is loaded.</value>
+  </data>
+  <data name="ShellPreparing" xml:space="preserve">
+    <value>Preparing the index for File Explorer…</value>
+  </data>
+  <data name="ShellCreateFailed" xml:space="preserve">
+    <value>Could not create the index for File Explorer.</value>
+  </data>
+  <data name="ShellOperationFailed" xml:space="preserve">
+    <value>File Explorer operation failed.</value>
+  </data>
+  <data name="ShellBusy" xml:space="preserve">
+    <value>Copy did not start. The selection is no longer available or the drive is busy.</value>
+  </data>
+  <data name="ShellRefreshFailed" xml:space="preserve">
+    <value>Could not refresh File Explorer: {0}</value>
+  </data>
+  <data name="ShellDeleteCancelled" xml:space="preserve">
+    <value>Source deletion was canceled.</value>
+  </data>
+  <data name="ShellEntryGone" xml:space="preserve">
+    <value>The index entry no longer exists.</value>
+  </data>
+  <data name="ShellInvalidSelection" xml:space="preserve">
+    <value>Invalid selection.</value>
+  </data>
+  <data name="ShellSelectionGone" xml:space="preserve">
+    <value>The selected items no longer exist.</value>
+  </data>
+  <data name="ShellImportTitle" xml:space="preserve">
+    <value>Import to tape</value>
+  </data>
+  <data name="ShellClosed" xml:space="preserve">
+    <value>The source was unmounted or the operation was canceled. The files on the source tape were kept.</value>
+  </data>
+  <data name="ShellNotEditable" xml:space="preserve">
+    <value>The drive is unavailable or files are queued for writing. The tape index was not changed.</value>
+  </data>
+  <data name="ShellTapeChanged" xml:space="preserve">
+    <value>The tape has changed.</value>
+  </data>
+  <data name="ShellNotCommitted" xml:space="preserve">
+    <value>Could not confirm the index update: {0}</value>
+  </data>
+  <data name="ShellDeletePrompt" xml:space="preserve">
+    <value>Delete the selected items ({0}) from the tape index?</value>
+  </data>
+  <data name="ShellBadName" xml:space="preserve">
+    <value>The name is invalid or already in use: {0}</value>
+  </data>
+  <data name="ShellSourceChanged" xml:space="preserve">
+    <value>The destination was saved, but the source index changed. The source files were kept.</value>
+  </data>
+  <data name="ShellNested" xml:space="preserve">
+    <value>A folder cannot be placed inside itself or one of its subfolders.</value>
+  </data>
+  <data name="ShellExists" xml:space="preserve">
+    <value>The destination already exists: {0}</value>
+  </data>
+  <data name="ShellCopyName" xml:space="preserve">
+    <value>{0} - Copy ({1}){2}</value>
+  </data>
+  <data name="ShellCaption" xml:space="preserve">
+    <value>Confirm</value>
+  </data>
+  <data name="ShellFolderName" xml:space="preserve">
+    <value>Folder name</value>
+  </data>
+  <data name="ShellItemName" xml:space="preserve">
+    <value>New name</value>
+  </data>
+  <data name="ShellReadSkipped" xml:space="preserve">
+    <value>Some files were skipped or a read error was not resolved. All files on the source tape were kept.</value>
+  </data>
+  <data name="ShellDuplicateSource" xml:space="preserve">
+    <value>Duplicate source path: {0}</value>
+  </data>
+  <data name="ShellChangedFile" xml:space="preserve">
+    <value>Deletion stopped. The source file changed or was not written: {0}</value>
+  </data>
+  <data name="ShellIncompleteWrite" xml:space="preserve">
+    <value>The write was incomplete. Local source files were kept.</value>
+  </data>
+  <data name="ShellChangedSelection" xml:space="preserve">
+    <value>The local selection changed. The source files were kept.</value>
+  </data>
+  <data name="ShellNoWriteStatus" xml:space="preserve">
+    <value>The tape drive did not report the write status.</value>
+  </data>
+  <data name="ShellEarlyEnd" xml:space="preserve">
+    <value>The file ended before the write was complete.</value>
+  </data>
+  <data name="ShellEmptyIndex" xml:space="preserve">
+    <value>The index file is empty.</value>
+  </data>
+  <data name="ShellIndexUnconfirmed" xml:space="preserve">
+    <value>The index update could not be confirmed.</value>
+  </data>
+  <data name="ShellDuplicateTarget" xml:space="preserve">
+    <value>Several files at the destination have the same name: {0}</value>
+  </data>
+  <data name="ShellAddFailed" xml:space="preserve">
+    <value>Some files could not be added. The source files were kept. Check the write queue.</value>
+  </data>
+  <data name="ShellPartialExtract" xml:space="preserve">
+    <value>Cannot fully extract {0}. Use Copy instead. Files on the source tape were kept.</value>
+  </data>
+  <data name="ShellDataGap" xml:space="preserve">
+    <value>The data ranges for {0} are not contiguous. Files on the source tape were kept.</value>
+  </data>
+  <data name="ShellMissingRange" xml:space="preserve">
+    <value>Data ranges for {0} are incomplete. Use Copy instead. Files on the source tape were kept.</value>
+  </data>
+  <data name="ShellIndexWriteFailed" xml:space="preserve">
+    <value>Failed to write to the index partition: {0}</value>
+  </data>
+  <data name="ShellSkipped" xml:space="preserve">
+    <value>Some files were skipped or incomplete. The source files were kept.</value>
+  </data>
+  <data name="ShellQueueBusy" xml:space="preserve">
+    <value>The destination write queue is in use.</value>
+  </data>
+  <data name="ShellSkippedAll" xml:space="preserve">
+    <value>All files were skipped. No write started and the source files were kept.</value>
+  </data>
+  <data name="ShellSkippedNames" xml:space="preserve">
+    <value>Skipped files with duplicate names: {0}. The source files were kept.</value>
+  </data>
+  <data name="ShellFolderConflict" xml:space="preserve">
+    <value>A file at the destination occupies this folder path: {0}</value>
+  </data>
+  <data name="ShellFragmentMove" xml:space="preserve">
+    <value>{0} is a file fragment and cannot be moved to another tape. Use Copy instead.</value>
+  </data>
 </root>

@@ -155,6 +155,17 @@ Friend NotInheritable Class DirectTapeCopyNative
                                                         userData As IntPtr) As Integer
     End Function
 
+    ' The callback is synchronous and belongs to this source image only.
+    <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+    Friend Delegate Function ImageReadCallback(partition As Byte, block As ULong, buffer As IntPtr, capacity As UInteger) As Integer
+
+    <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
+    Friend Shared Function lfr_bridge_stream_image_file(context As IntPtr, read As ImageReadCallback,
+                                                         fileIndex As Long, fileLength As ULong, sourceBlockSize As UInteger,
+                                                         <[In]> extents As NativeTapeExtent(), extentCount As UInteger,
+                                                         retryCallback As TapeRetryCallback) As Integer
+    End Function
+
     <DllImport(DllName, ExactSpelling:=True, CallingConvention:=CallingConvention.Winapi)>
     Friend Shared Sub lfr_bridge_destroy(context As IntPtr)
     End Sub
@@ -164,12 +175,11 @@ Friend NotInheritable Class DirectTapeCopyNative
         If File.Exists(direct) Then Return direct
         Dim directory As New DirectoryInfo(Application.StartupPath)
         While directory IsNot Nothing
-            For Each targetName As String In {"x86_64-pc-windows-msvc", "x86_64-win7-windows-msvc"}
-                Dim candidate = Path.Combine(directory.FullName, "LTFSCopyGUIOxide", "target", targetName, "release", DllName)
-                If File.Exists(candidate) Then Return candidate
-                candidate = Path.Combine(directory.FullName, "LTFSCopyGUIOxide", "target", "release", DllName)
-                If File.Exists(candidate) Then Return candidate
-            Next
+            Dim target = Path.Combine(directory.FullName, "LTFSCopyGUIOxide", "target")
+            Dim candidate = Path.Combine(target, "x86_64-pc-windows-msvc", "release", DllName)
+            If File.Exists(candidate) Then Return candidate
+            candidate = Path.Combine(target, "release", DllName)
+            If File.Exists(candidate) Then Return candidate
             directory = directory.Parent
         End While
         Return direct
@@ -476,18 +486,20 @@ Public NotInheritable Class DirectTapeCopyBridgeProducer
                          End Function
         Dim before = DirectTapeCopyNative.ReadPerformanceStats(_context)
         Dim timer = Stopwatch.StartNew()
-        Dim result = DirectTapeCopyNative.lfr_bridge_stream_tape_file(
-            _context,
-            tapeHandle,
-            file.Ordinal,
-            CULng(file.Length),
-            CUInt(sourceBlockSize),
-            extents,
-            CUInt(extents.Length),
-            1800UI,
-            3UI,
-            _retryDelegate,
-            IntPtr.Zero)
+        ' An image mapping is local to this Writer. Only physical handles go to SCSI.
+        Dim result As Integer
+        If TapeUtils.DriverTypeSetting = TapeUtils.DriverType.TapeStream Then
+            Dim image As TapeImage = Nothing
+            If Not TapeStreamMapping.MappingTable.TryGetValue(tapeHandle, image) Then Throw New IOException(LTFSWriter.ShellText("ShellTapeChanged"))
+            result = DirectTapeCopyNative.lfr_bridge_stream_image_file(
+                _context, AddressOf image.ReadDirectCopyBlock, file.Ordinal, CULng(file.Length),
+                CUInt(sourceBlockSize), extents, CUInt(extents.Length), _retryDelegate)
+        Else
+            ' Keep the original LTO producer and retry policy.
+            result = DirectTapeCopyNative.lfr_bridge_stream_tape_file(
+                _context, tapeHandle, file.Ordinal, CULng(file.Length), CUInt(sourceBlockSize),
+                extents, CUInt(extents.Length), 1800UI, 3UI, _retryDelegate, IntPtr.Zero)
+        End If
         GC.KeepAlive(_retryDelegate)
         timer.Stop()
         Dim after = DirectTapeCopyNative.ReadPerformanceStats(_context)

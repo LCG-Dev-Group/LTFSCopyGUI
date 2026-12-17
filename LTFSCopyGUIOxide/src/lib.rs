@@ -1,15 +1,18 @@
 //! Unified native library exporting the FastReader and Schema C APIs.
 
+mod shell;
+pub use ltfs_shell_folder::{DllCanUnloadNow, DllGetClassObject};
+
 pub use ltfscopy_fastreader::{
     lfr_abi_version, lfr_acquire_slot, lfr_add_file, lfr_bridge_abi_version,
     lfr_bridge_acquire_slot, lfr_bridge_buffer_capacity, lfr_bridge_buffered_bytes,
     lfr_bridge_cancel, lfr_bridge_create_consumer, lfr_bridge_destroy, lfr_bridge_get_file_hashes,
     lfr_bridge_get_stats, lfr_bridge_last_error, lfr_bridge_occupied_slots,
     lfr_bridge_open_producer, lfr_bridge_producer_complete, lfr_bridge_release_slot,
-    lfr_bridge_stream_tape_file, lfr_bridge_wait_until_buffered, lfr_buffer_capacity,
-    lfr_buffered_bytes, lfr_cancel, lfr_create, lfr_destroy, lfr_get_file_hashes, lfr_get_stats,
-    lfr_hash_file, lfr_is_done, lfr_last_error, lfr_occupied_slots, lfr_release_slot,
-    lfr_select_file, lfr_start, lfr_wait_until_buffered,
+    lfr_bridge_stream_image_file, lfr_bridge_stream_tape_file, lfr_bridge_wait_until_buffered,
+    lfr_buffer_capacity, lfr_buffered_bytes, lfr_cancel, lfr_create, lfr_destroy,
+    lfr_get_file_hashes, lfr_get_stats, lfr_hash_file, lfr_is_done, lfr_last_error,
+    lfr_occupied_slots, lfr_release_slot, lfr_select_file, lfr_start, lfr_wait_until_buffered,
 };
 
 pub use ltfscopy_schema::{

@@ -4515,4 +4515,196 @@
   <metadata name="ImageList1.TrayLocation" type="System.Drawing.Point, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
     <value>17, 56</value>
   </metadata>
+  <data name="挂载到资源管理器ToolStripMenuItem.Text" xml:space="preserve">
+    <value>挂载到资源管理器</value>
+  </data>
+  <data name="挂载到资源管理器ToolStripMenuItem.ToolTipText" xml:space="preserve">
+    <value>在资源管理器中显示当前磁带。未连接驱动器时仅可浏览。</value>
+  </data>
+  <data name="ShellName" xml:space="preserve">
+    <value>名称</value>
+  </data>
+  <data name="ShellSize" xml:space="preserve">
+    <value>大小</value>
+  </data>
+  <data name="ShellModified" xml:space="preserve">
+    <value>修改时间</value>
+  </data>
+  <data name="ShellCreated" xml:space="preserve">
+    <value>创建时间</value>
+  </data>
+  <data name="ShellAccessed" xml:space="preserve">
+    <value>访问时间</value>
+  </data>
+  <data name="ShellProperties" xml:space="preserve">
+    <value>属性</value>
+  </data>
+  <data name="ShellOpen" xml:space="preserve">
+    <value>打开</value>
+  </data>
+  <data name="ShellCopy" xml:space="preserve">
+    <value>复制</value>
+  </data>
+  <data name="ShellCut" xml:space="preserve">
+    <value>剪切</value>
+  </data>
+  <data name="ShellPaste" xml:space="preserve">
+    <value>粘贴</value>
+  </data>
+  <data name="ShellExport" xml:space="preserve">
+    <value>提取...</value>
+  </data>
+  <data name="ShellImport" xml:space="preserve">
+    <value>导入...</value>
+  </data>
+  <data name="ShellDelete" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="ShellRename" xml:space="preserve">
+    <value>重命名</value>
+  </data>
+  <data name="ShellNewfolder" xml:space="preserve">
+    <value>新建文件夹</value>
+  </data>
+  <data name="ShellExtracthere" xml:space="preserve">
+    <value>提取到这里</value>
+  </data>
+  <data name="ShellBrowseOnly" xml:space="preserve">
+    <value>{0} (仅浏览)</value>
+  </data>
+  <data name="ShellNoIndex" xml:space="preserve">
+    <value>尚未加载磁带索引。</value>
+  </data>
+  <data name="ShellPreparing" xml:space="preserve">
+    <value>正在准备资源管理器索引…</value>
+  </data>
+  <data name="ShellCreateFailed" xml:space="preserve">
+    <value>无法创建资源管理器索引。</value>
+  </data>
+  <data name="ShellOperationFailed" xml:space="preserve">
+    <value>资源管理器操作失败。</value>
+  </data>
+  <data name="ShellBusy" xml:space="preserve">
+    <value>源选择已失效或驱动器正忙，未开始复制。</value>
+  </data>
+  <data name="ShellRefreshFailed" xml:space="preserve">
+    <value>资源管理器刷新失败：{0}</value>
+  </data>
+  <data name="ShellDeleteCancelled" xml:space="preserve">
+    <value>已取消源文件删除。</value>
+  </data>
+  <data name="ShellEntryGone" xml:space="preserve">
+    <value>索引项已不存在。</value>
+  </data>
+  <data name="ShellInvalidSelection" xml:space="preserve">
+    <value>选择无效。</value>
+  </data>
+  <data name="ShellSelectionGone" xml:space="preserve">
+    <value>所选项目已不存在。</value>
+  </data>
+  <data name="ShellImportTitle" xml:space="preserve">
+    <value>导入到磁带</value>
+  </data>
+  <data name="ShellClosed" xml:space="preserve">
+    <value>源挂载已关闭或操作已取消，未删除磁带源文件。</value>
+  </data>
+  <data name="ShellNotEditable" xml:space="preserve">
+    <value>驱动器不可用或存在待写文件，未修改磁带索引。</value>
+  </data>
+  <data name="ShellTapeChanged" xml:space="preserve">
+    <value>磁带已变更。</value>
+  </data>
+  <data name="ShellNotCommitted" xml:space="preserve">
+    <value>索引操作未确认完成：{0}</value>
+  </data>
+  <data name="ShellDeletePrompt" xml:space="preserve">
+    <value>从磁带索引中删除所选的 {0} 项？</value>
+  </data>
+  <data name="ShellBadName" xml:space="preserve">
+    <value>名称无效或已存在：{0}</value>
+  </data>
+  <data name="ShellSourceChanged" xml:space="preserve">
+    <value>目标已提交，但源索引已变更，已保留源文件。</value>
+  </data>
+  <data name="ShellNested" xml:space="preserve">
+    <value>不能将目录放入自身或其子目录。</value>
+  </data>
+  <data name="ShellExists" xml:space="preserve">
+    <value>目标已存在：{0}</value>
+  </data>
+  <data name="ShellCopyName" xml:space="preserve">
+    <value>{0} - 副本 ({1}){2}</value>
+  </data>
+  <data name="ShellCaption" xml:space="preserve">
+    <value>确认</value>
+  </data>
+  <data name="ShellFolderName" xml:space="preserve">
+    <value>文件夹名称</value>
+  </data>
+  <data name="ShellItemName" xml:space="preserve">
+    <value>新名称</value>
+  </data>
+  <data name="ShellReadSkipped" xml:space="preserve">
+    <value>有文件被跳过或存在未确认的读取错误，已保留全部磁带源文件。</value>
+  </data>
+  <data name="ShellDuplicateSource" xml:space="preserve">
+    <value>源路径重复：{0}</value>
+  </data>
+  <data name="ShellChangedFile" xml:space="preserve">
+    <value>源文件已变更或未写入，停止删除：{0}</value>
+  </data>
+  <data name="ShellIncompleteWrite" xml:space="preserve">
+    <value>写入不完整，未删除本地源文件。</value>
+  </data>
+  <data name="ShellChangedSelection" xml:space="preserve">
+    <value>本地选择已变更，未删除源文件。</value>
+  </data>
+  <data name="ShellNoWriteStatus" xml:space="preserve">
+    <value>磁带未返回写入状态。</value>
+  </data>
+  <data name="ShellEarlyEnd" xml:space="preserve">
+    <value>文件在写入完成前结束。</value>
+  </data>
+  <data name="ShellEmptyIndex" xml:space="preserve">
+    <value>索引文件为空。</value>
+  </data>
+  <data name="ShellIndexUnconfirmed" xml:space="preserve">
+    <value>索引未确认提交。</value>
+  </data>
+  <data name="ShellDuplicateTarget" xml:space="preserve">
+    <value>目标存在多个同名文件：{0}</value>
+  </data>
+  <data name="ShellAddFailed" xml:space="preserve">
+    <value>部分文件添加失败，已保留源文件，请检查写入队列。</value>
+  </data>
+  <data name="ShellPartialExtract" xml:space="preserve">
+    <value>{0} 无法完整提取，请改用复制。已保留磁带源文件。</value>
+  </data>
+  <data name="ShellDataGap" xml:space="preserve">
+    <value>{0} 的数据范围不连续，已保留磁带源文件。</value>
+  </data>
+  <data name="ShellMissingRange" xml:space="preserve">
+    <value>{0} 缺少完整的数据范围，请改用复制。已保留磁带源文件。</value>
+  </data>
+  <data name="ShellIndexWriteFailed" xml:space="preserve">
+    <value>索引分区写入失败：{0}</value>
+  </data>
+  <data name="ShellSkipped" xml:space="preserve">
+    <value>存在跳过或未完成的文件，已保留源文件。</value>
+  </data>
+  <data name="ShellQueueBusy" xml:space="preserve">
+    <value>目标写入队列已被占用。</value>
+  </data>
+  <data name="ShellSkippedAll" xml:space="preserve">
+    <value>全部文件已跳过，未启动写入，源文件已保留。</value>
+  </data>
+  <data name="ShellSkippedNames" xml:space="preserve">
+    <value>已跳过 {0} 个重名文件，保留源文件。</value>
+  </data>
+  <data name="ShellFolderConflict" xml:space="preserve">
+    <value>目标文件占用了目录路径：{0}</value>
+  </data>
+  <data name="ShellFragmentMove" xml:space="preserve">
+    <value>{0} 是文件片段，无法跨磁带剪切。请改用复制。</value>
+  </data>
 </root>

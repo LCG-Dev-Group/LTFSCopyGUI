@@ -24,8 +24,8 @@ use super::{
     copy_store_file_record_to_writer, copy_utf16, ffi_call, ffi_call_value, file_data_from_input,
     file_string, get_schema_string, invalid, last_error, new_xml_writer, parse_file_bytes,
     parse_file_name_bytes, parse_file_summary_bytes, read_store_at, read_store_directory_header,
-    read_store_directory_scalars, schema_context_from_file, schema_context_from_files,
-    search_store, serialize_file, set_last_error, sort_directory_children, sort_tape_files,
+    read_store_directory_scalars, schema_context_from_file, schema_context_from_files, search_store,
+    serialize_file, set_last_error, sort_directory_children, sort_tape_files,
     store_directory_file_bytes, store_directory_index_entry, store_file_index_entry, utf16_string,
     write_fragment, write_xml_text, writer_mut, writer_name,
 };
@@ -63,11 +63,15 @@ pub unsafe extern "system" fn lsc_parse_schema_file(
         || {
             let input = unsafe { utf16_string(input_path, input_path_len) }?;
             let paths = [
-                PathBuf::from(unsafe { utf16_string(file_records_path, file_records_path_len) }?),
+                PathBuf::from(unsafe {
+                    utf16_string(file_records_path, file_records_path_len)
+                }?),
                 PathBuf::from(unsafe {
                     utf16_string(directory_records_path, directory_records_path_len)
                 }?),
-                PathBuf::from(unsafe { utf16_string(file_index_path, file_index_path_len) }?),
+                PathBuf::from(unsafe {
+                    utf16_string(file_index_path, file_index_path_len)
+                }?),
                 PathBuf::from(unsafe {
                     utf16_string(directory_index_path, directory_index_path_len)
                 }?),
@@ -107,21 +111,23 @@ pub unsafe extern "system" fn lsc_merge_schema_files(
                 .collect::<Vec<_>>();
             let root_name = unsafe { utf16_string(root_name, root_name_len) }?;
             let paths = [
-                PathBuf::from(unsafe { utf16_string(file_records_path, file_records_path_len) }?),
+                PathBuf::from(unsafe {
+                    utf16_string(file_records_path, file_records_path_len)
+                }?),
                 PathBuf::from(unsafe {
                     utf16_string(directory_records_path, directory_records_path_len)
                 }?),
-                PathBuf::from(unsafe { utf16_string(file_index_path, file_index_path_len) }?),
+                PathBuf::from(unsafe {
+                    utf16_string(file_index_path, file_index_path_len)
+                }?),
                 PathBuf::from(unsafe {
                     utf16_string(directory_index_path, directory_index_path_len)
                 }?),
                 PathBuf::from(unsafe { utf16_string(selection_path, selection_path_len) }?),
             ];
-            Ok(Box::into_raw(schema_context_from_files(
-                input_paths,
-                root_name,
-                paths,
-            )?))
+            Ok(Box::into_raw(
+                schema_context_from_files(input_paths, root_name, paths)?,
+            ))
         },
         output,
     )
@@ -141,13 +147,15 @@ pub unsafe extern "system" fn lsc_store_open(
 ) -> i32 {
     ffi_call_value(
         || {
-            let file_records_path =
-                PathBuf::from(unsafe { utf16_string(file_records_path, file_records_path_len) }?);
+            let file_records_path = PathBuf::from(unsafe {
+                utf16_string(file_records_path, file_records_path_len)
+            }?);
             let directory_records_path = PathBuf::from(unsafe {
                 utf16_string(directory_records_path, directory_records_path_len)
             }?);
-            let file_index_path =
-                PathBuf::from(unsafe { utf16_string(file_index_path, file_index_path_len) }?);
+            let file_index_path = PathBuf::from(unsafe {
+                utf16_string(file_index_path, file_index_path_len)
+            }?);
             let directory_index_path = PathBuf::from(unsafe {
                 utf16_string(directory_index_path, directory_index_path_len)
             }?);
@@ -874,9 +882,7 @@ pub unsafe extern "system" fn lsc_writer_open(
                 .truncate(true)
                 .write(true)
                 .open(&path)
-                .map_err(|error| {
-                    format!("cannot open schema output {}: {error}", path.display())
-                })?;
+                .map_err(|error| format!("cannot open schema output {}: {error}", path.display()))?;
             let mut writer = new_xml_writer(BufWriter::with_capacity(64 * 1024, file));
             writer
                 .write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))

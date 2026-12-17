@@ -1049,10 +1049,18 @@ fn bridge_wait_retry(context: &LfrBridgeContext, delay_seconds: u32) -> io::Resu
     }
 }
 
+// A TapeStream handle identifies a managed image, never a Windows device.
+type ImageRead = unsafe extern "system" fn(u8, u64, *mut u8, u32) -> i32;
+#[derive(Clone, Copy)]
+enum BridgeSource {
+    Tape(HANDLE),
+    Image(ImageRead),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn bridge_read_block_with_retry(
     context: &LfrBridgeContext,
-    handle: HANDLE,
+    source: BridgeSource,
     partition: u8,
     block: u64,
     allocation_length: u32,
@@ -1076,14 +1084,31 @@ fn bridge_read_block_with_retry(
                 need_locate || attempt > 0
             );
             let read_started = Instant::now();
-            let result = if need_locate || attempt > 0 {
-                scsi_locate(handle, partition, block, timeout_seconds).and_then(|_| {
-                    scsi_read_block(handle, allocation_length, timeout_seconds, buffer)
-                })
-            } else {
-                scsi_read_block(handle, allocation_length, timeout_seconds, buffer)
+            // Each image read is addressed explicitly, including retries after a failed seek.
+            let result = match source {
+                BridgeSource::Image(read) => {
+                    // SAFETY: the synchronous callback can write at most buffer.len() bytes.
+                    let n =
+                        unsafe { read(partition, block, buffer.as_mut_ptr(), buffer.len() as u32) };
+                    if n <= 0 || n as usize > buffer.len() {
+                        Err(io::Error::other("invalid or missing tape image block"))
+                    } else {
+                        Ok(n as usize)
+                    }
+                }
+                BridgeSource::Tape(handle) => {
+                    // Physical drives can continue sequentially until the next extent or retry.
+                    let locate = if need_locate || attempt > 0 {
+                        scsi_locate(handle, partition, block, timeout_seconds)
+                    } else {
+                        Ok(())
+                    };
+                    locate.and_then(|_| {
+                        scsi_read_block(handle, allocation_length, timeout_seconds, buffer)
+                    })
+                }
             };
-            // Measure source SCSI time, not the consumer's empty-ring wait.
+            // Measure source I/O time, not the consumer's empty-ring wait.
             context.header().read_wait_ns.fetch_add(
                 read_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
                 Ordering::Relaxed,
@@ -1151,17 +1176,84 @@ pub unsafe extern "system" fn lfr_bridge_stream_tape_file(
     retry_callback: LfrTapeRetryCallback,
     user_data: *mut c_void,
 ) -> i32 {
+    if tape_handle.is_null() || tape_handle == INVALID_HANDLE_VALUE || timeout_seconds == 0 {
+        return LFR_INVALID;
+    }
+    // SAFETY: forward the caller's extent array and synchronous retry callback.
+    unsafe {
+        bridge_stream_file(
+            context,
+            BridgeSource::Tape(tape_handle),
+            file_index,
+            file_length,
+            source_block_size,
+            extents,
+            extent_count,
+            timeout_seconds,
+            automatic_retries,
+            retry_callback,
+            user_data,
+        )
+    }
+}
+
+/// Streams an image through the same extent, hashing and slot pipeline as LTO.
+///
+/// # Safety
+/// The context, extents and retry callback follow the tape API contract. The
+/// synchronous reader must not retain the buffer or write beyond its capacity.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn lfr_bridge_stream_image_file(
+    context: *mut LfrBridgeContext,
+    read: Option<ImageRead>,
+    file_index: i64,
+    file_length: u64,
+    source_block_size: u32,
+    extents: *const LfrTapeExtent,
+    extent_count: u32,
+    retry_callback: LfrTapeRetryCallback,
+) -> i32 {
+    let Some(read) = read else { return LFR_INVALID };
+    // The managed reader is synchronous; no device timeout or SCSI retries apply.
+    unsafe {
+        bridge_stream_file(
+            context,
+            BridgeSource::Image(read),
+            file_index,
+            file_length,
+            source_block_size,
+            extents,
+            extent_count,
+            0,
+            0,
+            retry_callback,
+            std::ptr::null_mut(),
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn bridge_stream_file(
+    context: *mut LfrBridgeContext,
+    source: BridgeSource,
+    file_index: i64,
+    file_length: u64,
+    source_block_size: u32,
+    extents: *const LfrTapeExtent,
+    extent_count: u32,
+    timeout_seconds: u32,
+    automatic_retries: u32,
+    retry_callback: LfrTapeRetryCallback,
+    user_data: *mut c_void,
+) -> i32 {
     let context = match bridge_context(context) {
         Ok(value) => value,
         Err(code) => return code,
     };
     if context.role != BridgeRole::Producer
-        || tape_handle.is_null()
-        || tape_handle == INVALID_HANDLE_VALUE
         || file_index < 0
         || source_block_size == 0
         || source_block_size > 0x00FF_FFFF
-        || timeout_seconds == 0
         || automatic_retries > 10
         || (extent_count > 0 && extents.is_null())
     {
@@ -1238,7 +1330,7 @@ pub unsafe extern "system" fn lfr_bridge_stream_tape_file(
                     .min(source_block_size as u64) as u32;
                 let read_length = bridge_read_block_with_retry(
                     context,
-                    tape_handle,
+                    source,
                     extent.partition,
                     physical_block,
                     required,

@@ -13,7 +13,8 @@ fn parses_compact_schema_into_lazy_backing_files() {
         root.join("directory-index.bin"),
         root.join("selection.bin"),
     ];
-    let text = r#"<ltfsindex version="2.4.0"><creator>A &amp; B</creator><volumeuuid>00112233-4455-6677-8899-aabbccddeeff</volumeuuid><generationnumber>7</generationnumber><updatetime>2024-01-01T00:00:00Z</updatetime><location><partition>a</partition><startblock>12</startblock></location><allowpolicyupdate>True</allowpolicyupdate><volumelockstate>locked</volumelockstate><highestfileuid>99</highestfileuid><directory><name>root</name><readonly>False</readonly><contents><file><name>hello &amp; world.txt</name><length>5</length><openforwrite>True</openforwrite><fileuid>3</fileuid><extendedattributes><xattr><key>k</key><value>v</value></xattr></extendedattributes><extentinfo><extent><fileoffset>0</fileoffset><partition>a</partition><startblock>4</startblock><byteoffset>0</byteoffset><bytecount>5</bytecount></extent></extentinfo></file><directory><name>child</name><contents /></directory></contents></directory></ltfsindex>"#;
+    let text =
+        r#"<ltfsindex version="2.4.0"><creator>A &amp; B</creator><volumeuuid>00112233-4455-6677-8899-aabbccddeeff</volumeuuid><generationnumber>7</generationnumber><updatetime>2024-01-01T00:00:00Z</updatetime><location><partition>a</partition><startblock>12</startblock></location><allowpolicyupdate>True</allowpolicyupdate><volumelockstate>locked</volumelockstate><highestfileuid>99</highestfileuid><directory><name>root</name><readonly>False</readonly><contents><file><name>hello &amp; world.txt</name><length>5</length><openforwrite>True</openforwrite><fileuid>3</fileuid><extendedattributes><xattr><key>k</key><value>v</value></xattr></extendedattributes><extentinfo><extent><fileoffset>0</fileoffset><partition>a</partition><startblock>4</startblock><byteoffset>0</byteoffset><bytecount>5</bytecount></extent></extentinfo></file><directory><name>child</name><contents /></directory></contents></directory></ltfsindex>"#;
     std::fs::write(&input, text).expect("write test schema");
 
     let context = schema_context_from_file(input.to_string_lossy().into_owned(), paths.clone())
@@ -79,10 +80,9 @@ fn file_serializer_escapes_unicode_and_ampersands() {
 
 #[test]
 fn schema_writer_starts_with_utf8_xml_declaration() {
-    let root = std::env::temp_dir().join(format!(
-        "ltfscopy_schema_writer_header_test_{}",
-        std::process::id()
-    ));
+    let root = std::env::temp_dir().join(
+        format!("ltfscopy_schema_writer_header_test_{}", std::process::id()),
+    );
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("create writer header test directory");
     let output = root.join("output.schema");
@@ -136,10 +136,9 @@ fn schema_writer_starts_with_utf8_xml_declaration() {
 
 #[test]
 fn schema_writer_places_raw_elements_on_separate_lines() {
-    let root = std::env::temp_dir().join(format!(
-        "ltfscopy_schema_writer_lines_test_{}",
-        std::process::id()
-    ));
+    let root = std::env::temp_dir().join(
+        format!("ltfscopy_schema_writer_lines_test_{}", std::process::id()),
+    );
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("create writer line test directory");
     let output = root.join("output.schema");
@@ -247,10 +246,9 @@ fn schema_writer_places_raw_elements_on_separate_lines() {
 
 #[test]
 fn imported_pretty_file_records_drop_formatting_whitespace() {
-    let root = std::env::temp_dir().join(format!(
-        "ltfscopy_schema_pretty_file_test_{}",
-        std::process::id()
-    ));
+    let root = std::env::temp_dir().join(
+        format!("ltfscopy_schema_pretty_file_test_{}", std::process::id()),
+    );
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("create pretty file test directory");
     let input = root.join("pretty.schema");
@@ -321,7 +319,8 @@ fn merges_schema_roots_directly_into_one_lazy_store() {
 </contents>
   </directory>
 </ltfsindex>"#;
-    let second_text = r#"<ltfsindex version="2.4.0"><directory><name>root</name><contents><file><name>c.txt</name><length>3</length></file></contents></directory></ltfsindex>"#;
+    let second_text =
+        r#"<ltfsindex version="2.4.0"><directory><name>root</name><contents><file><name>c.txt</name><length>3</length></file></contents></directory></ltfsindex>"#;
     std::fs::write(&first, first_text).expect("write first schema");
     std::fs::write(&second, second_text).expect("write second schema");
 
@@ -337,9 +336,8 @@ fn merges_schema_roots_directly_into_one_lazy_store() {
         file_index: Mutex::new(File::open(&paths[2]).expect("open file index backing")),
         directory_index: Mutex::new(File::open(&paths[3]).expect("open directory index backing")),
     };
-    let root_index =
-        store_directory_index_entry(&store, context.result.root_directory_index_offset)
-            .expect("read merged root index");
+    let root_index = store_directory_index_entry(&store, context.result.root_directory_index_offset)
+        .expect("read merged root index");
     let root_header = read_store_directory_header(&store, root_index.record_offset)
         .expect("read merged root header");
     assert_eq!(root_header.file_count, 2);
@@ -354,8 +352,7 @@ fn merges_schema_roots_directly_into_one_lazy_store() {
         first_file_index.record_offset,
         first_file_index.record_length as usize,
         "merged file record",
-    )
-    .expect("read first merged file");
+    ).expect("read first merged file");
     let first_file = parse_file_bytes(&first_file_bytes).expect("parse first merged file");
     assert_eq!(first_file.name, "a.txt");
     assert!(!first_file_bytes.contains(&b'\n'));
@@ -391,8 +388,10 @@ fn merges_same_name_directories_recursively_but_keeps_same_name_files() {
         root.join("directory-index.bin"),
         root.join("selection.bin"),
     ];
-    let first_text = r#"<ltfsindex version="2.4.0"><directory><name>root</name><fileuid>900</fileuid><contents><file><name>same.txt</name><length>1</length><fileuid>42</fileuid></file><directory><name>same</name><fileuid>901</fileuid><contents><file><name>first.txt</name><length>2</length><fileuid>43</fileuid></file><directory><name>nested</name><fileuid>902</fileuid><contents><file><name>nested-first.txt</name><length>3</length><fileuid>44</fileuid></file></contents></directory></contents></directory></contents></directory></ltfsindex>"#;
-    let second_text = r#"<ltfsindex version="2.4.0"><directory><name>root</name><fileuid>900</fileuid><contents><file><name>same.txt</name><length>4</length><fileuid>42</fileuid></file><directory><name>same</name><fileuid>901</fileuid><contents><file><name>second.txt</name><length>5</length><fileuid>43</fileuid></file><directory><name>nested</name><fileuid>902</fileuid><contents><file><name>nested-second.txt</name><length>6</length><fileuid>44</fileuid></file></contents></directory></contents></directory></contents></directory></ltfsindex>"#;
+    let first_text =
+        r#"<ltfsindex version="2.4.0"><directory><name>root</name><fileuid>900</fileuid><contents><file><name>same.txt</name><length>1</length><fileuid>42</fileuid></file><directory><name>same</name><fileuid>901</fileuid><contents><file><name>first.txt</name><length>2</length><fileuid>43</fileuid></file><directory><name>nested</name><fileuid>902</fileuid><contents><file><name>nested-first.txt</name><length>3</length><fileuid>44</fileuid></file></contents></directory></contents></directory></contents></directory></ltfsindex>"#;
+    let second_text =
+        r#"<ltfsindex version="2.4.0"><directory><name>root</name><fileuid>900</fileuid><contents><file><name>same.txt</name><length>4</length><fileuid>42</fileuid></file><directory><name>same</name><fileuid>901</fileuid><contents><file><name>second.txt</name><length>5</length><fileuid>43</fileuid></file><directory><name>nested</name><fileuid>902</fileuid><contents><file><name>nested-second.txt</name><length>6</length><fileuid>44</fileuid></file></contents></directory></contents></directory></contents></directory></ltfsindex>"#;
     std::fs::write(&first, first_text).expect("write first duplicate directory schema");
     std::fs::write(&second, second_text).expect("write second duplicate directory schema");
 
@@ -400,8 +399,7 @@ fn merges_same_name_directories_recursively_but_keeps_same_name_files() {
         vec![first, second],
         "Search_duplicate".to_owned(),
         paths.clone(),
-    )
-    .expect("merge duplicate directory schemas");
+    ).expect("merge duplicate directory schemas");
     assert_eq!(context.metadata.public.highest_file_uid, 8);
     assert_eq!(
         context.metadata.public.present_mask & PRESENT_HIGHEST_FILE_UID,
@@ -414,9 +412,8 @@ fn merges_same_name_directories_recursively_but_keeps_same_name_files() {
         directory_index: Mutex::new(File::open(&paths[3]).expect("open directory index backing")),
     };
 
-    let root_index =
-        store_directory_index_entry(&store, context.result.root_directory_index_offset)
-            .expect("read merged root index");
+    let root_index = store_directory_index_entry(&store, context.result.root_directory_index_offset)
+        .expect("read merged root index");
     let root_header = read_store_directory_header(&store, root_index.record_offset)
         .expect("read merged root header");
     assert_eq!(root_header.file_count, 2);
@@ -434,8 +431,7 @@ fn merges_same_name_directories_recursively_but_keeps_same_name_files() {
             entry.record_offset,
             entry.record_length as usize,
             "merged root file record",
-        )
-        .expect("read merged root file record");
+        ).expect("read merged root file record");
         root_file_ids.push(
             parse_file_bytes(&bytes)
                 .expect("parse merged root file")
@@ -498,10 +494,9 @@ fn merges_same_name_directories_recursively_but_keeps_same_name_files() {
 
 #[test]
 fn searches_lazy_store_across_directories_and_wraps() {
-    let root = std::env::temp_dir().join(format!(
-        "ltfscopy_schema_search_test_{}",
-        std::process::id()
-    ));
+    let root = std::env::temp_dir().join(
+        format!("ltfscopy_schema_search_test_{}", std::process::id()),
+    );
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("create search test directory");
     let input = root.join("search.schema");
@@ -512,7 +507,8 @@ fn searches_lazy_store_across_directories_and_wraps() {
         root.join("directory-index.bin"),
         root.join("selection.bin"),
     ];
-    let text = r#"<ltfsindex version="2.4.0"><directory><name>root</name><contents><file><name>48188-root.txt</name><length>1</length></file><directory><name>sub</name><contents><file><name>48188-child.txt</name><length>2</length></file></contents></directory></contents></directory></ltfsindex>"#;
+    let text =
+        r#"<ltfsindex version="2.4.0"><directory><name>root</name><contents><file><name>48188-root.txt</name><length>1</length></file><directory><name>sub</name><contents><file><name>48188-child.txt</name><length>2</length></file></contents></directory></contents></directory></ltfsindex>"#;
     std::fs::write(&input, text).expect("write search test schema");
 
     let context = schema_context_from_file(input.to_string_lossy().into_owned(), paths.clone())
@@ -523,9 +519,8 @@ fn searches_lazy_store_across_directories_and_wraps() {
         file_index: Mutex::new(File::open(&paths[2]).expect("open file index backing")),
         directory_index: Mutex::new(File::open(&paths[3]).expect("open directory index backing")),
     };
-    let root_index =
-        store_directory_index_entry(&store, context.result.root_directory_index_offset)
-            .expect("read search root index");
+    let root_index = store_directory_index_entry(&store, context.result.root_directory_index_offset)
+        .expect("read search root index");
 
     let first = search_store(
         &store,
@@ -539,8 +534,7 @@ fn searches_lazy_store_across_directories_and_wraps() {
             callback: None,
             user_data: ptr::null_mut(),
         },
-    )
-    .expect("search first result");
+    ).expect("search first result");
     assert_eq!(first.path, r"root\48188-root.txt");
     assert_eq!(first.directory_path, "root");
 
@@ -556,8 +550,7 @@ fn searches_lazy_store_across_directories_and_wraps() {
             callback: None,
             user_data: ptr::null_mut(),
         },
-    )
-    .expect("search second result");
+    ).expect("search second result");
     assert_eq!(second.path, r"root\sub\48188-child.txt");
     assert_eq!(second.directory_path, r"root\sub");
 
@@ -573,8 +566,7 @@ fn searches_lazy_store_across_directories_and_wraps() {
             callback: None,
             user_data: ptr::null_mut(),
         },
-    )
-    .expect("search wrapped result");
+    ).expect("search wrapped result");
     assert_eq!(wrapped.path, r"root\48188-root.txt");
 
     drop(store);
@@ -584,10 +576,9 @@ fn searches_lazy_store_across_directories_and_wraps() {
 
 #[test]
 fn sorts_selected_files_by_tape_position_in_native_code() {
-    let root = std::env::temp_dir().join(format!(
-        "ltfscopy_schema_tape_sort_test_{}",
-        std::process::id()
-    ));
+    let root = std::env::temp_dir().join(
+        format!("ltfscopy_schema_tape_sort_test_{}", std::process::id()),
+    );
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("create tape sort test directory");
     let input = root.join("sort.schema");
@@ -599,7 +590,8 @@ fn sorts_selected_files_by_tape_position_in_native_code() {
         root.join("selection.bin"),
     ];
     let output = root.join("tape-sort.run");
-    let text = r#"<ltfsindex version="2.4.0"><directory><name>root</name><contents><file><name>b.txt</name><length>2</length><extentinfo><extent><partition>b</partition><startblock>2</startblock><byteoffset>0</byteoffset><bytecount>2</bytecount></extent></extentinfo></file><file><name>a.txt</name><length>3</length><extentinfo><extent><partition>a</partition><startblock>20</startblock><byteoffset>0</byteoffset><bytecount>3</bytecount></extent></extentinfo></file><directory><name>sub</name><contents><file><name>c.txt</name><length>4</length><extentinfo><extent><partition>a</partition><startblock>10</startblock><byteoffset>0</byteoffset><bytecount>4</bytecount></extent></extentinfo></file></contents></directory><file><name>d.txt</name><length>5</length><extentinfo><extent><partition>a</partition><startblock>10</startblock><byteoffset>0</byteoffset><bytecount>5</bytecount></extent></extentinfo></file></contents></directory></ltfsindex>"#;
+    let text =
+        r#"<ltfsindex version="2.4.0"><directory><name>root</name><contents><file><name>b.txt</name><length>2</length><extentinfo><extent><partition>b</partition><startblock>2</startblock><byteoffset>0</byteoffset><bytecount>2</bytecount></extent></extentinfo></file><file><name>a.txt</name><length>3</length><extentinfo><extent><partition>a</partition><startblock>20</startblock><byteoffset>0</byteoffset><bytecount>3</bytecount></extent></extentinfo></file><directory><name>sub</name><contents><file><name>c.txt</name><length>4</length><extentinfo><extent><partition>a</partition><startblock>10</startblock><byteoffset>0</byteoffset><bytecount>4</bytecount></extent></extentinfo></file></contents></directory><file><name>d.txt</name><length>5</length><extentinfo><extent><partition>a</partition><startblock>10</startblock><byteoffset>0</byteoffset><bytecount>5</bytecount></extent></extentinfo></file></contents></directory></ltfsindex>"#;
     std::fs::write(&input, text).expect("write tape sort schema");
 
     let context = schema_context_from_file(input.to_string_lossy().into_owned(), paths.clone())
@@ -622,8 +614,7 @@ fn sorts_selected_files_by_tape_position_in_native_code() {
             callback: None,
             user_data: ptr::null_mut(),
         },
-    )
-    .expect("sort tape files");
+    ).expect("sort tape files");
     assert_eq!(result.file_count, 4);
     assert_eq!(result.partition_a_file_count, 3);
     assert_eq!(result.partition_b_file_count, 1);
@@ -651,10 +642,9 @@ fn sorts_selected_files_by_tape_position_in_native_code() {
 
 #[test]
 fn sorts_directory_children_into_fixed_index_chains() {
-    let root = std::env::temp_dir().join(format!(
-        "ltfscopy_schema_directory_sort_test_{}",
-        std::process::id()
-    ));
+    let root = std::env::temp_dir().join(
+        format!("ltfscopy_schema_directory_sort_test_{}", std::process::id()),
+    );
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("create directory sort test directory");
     let input = root.join("sort.schema");
@@ -667,7 +657,8 @@ fn sorts_directory_children_into_fixed_index_chains() {
     ];
     let file_output = root.join("sorted-files.bin");
     let directory_output = root.join("sorted-directories.bin");
-    let text = r#"<ltfsindex version="2.4.0"><directory><name>root</name><contents><file><name>b.txt</name><length>2</length></file><file><name>a.txt</name><length>3</length></file><file><name>d.txt</name><length>4</length></file><directory><name>sub</name><contents><file><name>child.txt</name><length>5</length></file></contents></directory></contents></directory></ltfsindex>"#;
+    let text =
+        r#"<ltfsindex version="2.4.0"><directory><name>root</name><contents><file><name>b.txt</name><length>2</length></file><file><name>a.txt</name><length>3</length></file><file><name>d.txt</name><length>4</length></file><directory><name>sub</name><contents><file><name>child.txt</name><length>5</length></file></contents></directory></contents></directory></ltfsindex>"#;
     std::fs::write(&input, text).expect("write directory sort schema");
 
     let context = schema_context_from_file(input.to_string_lossy().into_owned(), paths.clone())
@@ -678,9 +669,8 @@ fn sorts_directory_children_into_fixed_index_chains() {
         file_index: Mutex::new(File::open(&paths[2]).expect("open file index backing")),
         directory_index: Mutex::new(File::open(&paths[3]).expect("open directory index backing")),
     };
-    let root_index =
-        store_directory_index_entry(&store, context.result.root_directory_index_offset)
-            .expect("read root directory index");
+    let root_index = store_directory_index_entry(&store, context.result.root_directory_index_offset)
+        .expect("read root directory index");
     let file_target_offset = File::open(&paths[2])
         .expect("open file index for metadata")
         .metadata()
@@ -704,8 +694,7 @@ fn sorts_directory_children_into_fixed_index_chains() {
             callback: None,
             user_data: ptr::null_mut(),
         },
-    )
-    .expect("sort directory children");
+    ).expect("sort directory children");
     assert_eq!(result.file_count, 3);
     assert_eq!(result.directory_count, 1);
 
@@ -744,7 +733,7 @@ fn sorts_directory_children_into_fixed_index_chains() {
             .read_directory_name(
                 &reader
                     .read_directory_header(cursor.i64().expect("read directory record offset"))
-                    .expect("read child directory header")
+                    .expect("read child directory header"),
             )
             .expect("read child directory name"),
         "sub"

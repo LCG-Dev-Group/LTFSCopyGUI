@@ -35,20 +35,14 @@ jobs:
             - name: Restore the local FTP server project
               run: dotnet restore FtpServer/Zhaobang.FtpServer/Zhaobang.FtpServer.csproj --source . --ignore-failed-sources
 
-            - name: Install Rust nightly for the Windows 7 target
-              shell: pwsh
-              run: |
-                  rustup toolchain install nightly --profile minimal --component rust-src
-                  $target = rustc +nightly --print target-list | Select-String -SimpleMatch "x86_64-win7-windows-msvc"
-                  if (-not $target) {
-                    throw "The nightly Rust toolchain does not provide x86_64-win7-windows-msvc."
-                  }
+            - name: Install stable Rust for Windows x64
+              run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
 
             - name: Test FastReader
-              run: cargo test --manifest-path LTFSCopyGUIOxide/Cargo.toml -p ltfscopy-fastreader
+              run: cargo test --locked --manifest-path LTFSCopyGUIOxide/Cargo.toml -p ltfscopy-fastreader
 
             - name: Test LtfsSchema
-              run: cargo test --manifest-path LTFSCopyGUIOxide/Cargo.toml -p ltfscopy-schema
+              run: cargo test --locked --manifest-path LTFSCopyGUIOxide/Cargo.toml -p ltfscopy-schema
 
             - name: Build LTFSCopyGUI, FastReader, and LtfsSchema
               run: msbuild LTFSCopyGUI.sln /m /t:Build /p:Configuration=Release /p:Platform=x64
@@ -58,7 +52,8 @@ jobs:
               run: |
                   $requiredFiles = @(
                     "LTFSCopyGUI/bin/x64/Release/LTFSCopyGUI.exe",
-                    "LTFSCopyGUI/bin/x64/Release/ltfscopy_oxide.dll"
+                    "LTFSCopyGUI/bin/x64/Release/ltfscopy_oxide.dll",
+                    "LTFSCopyGUI/bin/x64/Release/ltfs_shell_ipc.dll"
                   )
 
                   foreach ($requiredFile in $requiredFiles) {

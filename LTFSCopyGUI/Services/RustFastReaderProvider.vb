@@ -1283,7 +1283,7 @@ Public Class RustFastReaderProvider
             Dim candidate = Path.Combine(directory.FullName,
                                          "LTFSCopyGUIOxide",
                                          "target",
-                                         "x86_64-win7-windows-msvc",
+                                         "x86_64-pc-windows-msvc",
                                          "release",
                                          NativeMethods.DllName)
             If File.Exists(candidate) Then Return candidate

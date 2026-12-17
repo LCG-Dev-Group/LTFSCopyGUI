@@ -741,9 +741,7 @@ namespace LTFSCopyGUI
 				throw gcnew Win32Exception(lookupError, "GetProcAddress(GetDpiForWindow) failed.");
 			}
 
-			// GetDpiForWindow was introduced after Windows 7. Use the system DPI
-			// when the entry point is unavailable so the Native assembly remains
-			// loadable and usable on Windows 7.
+			// Use the system DPI on versions predating GetDpiForWindow (Windows 10 1607).
 			HWND window = static_cast<HWND>(windowHandle.ToPointer());
 			HDC deviceContext = ::GetDC(window);
 			if (deviceContext == nullptr)

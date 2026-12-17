@@ -13,12 +13,23 @@ name = "ltfscopy-fastreader-bench"
 path = "src/bin/ltfscopy-fastreader-bench.rs"
 
 [dependencies]
-blake3 = { workspace = true }
-crc32fast = { workspace = true }
-md-5 = { workspace = true }
-mimalloc = { workspace = true }
-rustc-hash = { workspace = true }
-sha1 = { workspace = true }
-sha2 = { workspace = true }
-xxhash-rust = { workspace = true }
-windows-sys = { workspace = true }
+blake3.workspace = true
+crc32fast.workspace = true
+md-5.workspace = true
+mimalloc.workspace = true
+rustc-hash.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+xxhash-rust.workspace = true
+
+# SCSI and overlapped device I/O.
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_IscsiDisc",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }

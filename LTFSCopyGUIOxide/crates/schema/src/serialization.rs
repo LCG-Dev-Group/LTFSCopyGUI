@@ -214,8 +214,7 @@ pub(super) fn write_fragment<W: Write>(writer: &mut Writer<W>, bytes: &[u8]) -> 
                 writer.write_event(Event::GeneralRef(value))
             }
             Event::Eof => break,
-        }
-        .map_err(|error| error.to_string())?;
+        }.map_err(|error| error.to_string())?;
     }
     Ok(())
 }

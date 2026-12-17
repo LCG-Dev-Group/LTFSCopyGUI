@@ -436,6 +436,7 @@ Public Class ListPropertyDescriptor(Of TColl, TItem)
 End Class
 
 Public Class GlobHelper
+    Friend Property BeforeCreateDirectory As Action(Of ltfsindex.directory, String)
     Public Property schema As ltfsindex
     Public Property OnStopFlagInquiry As Func(Of Boolean)
     Private ReadOnly _directoryCache As New Dictionary(Of String, ltfsindex.directory)(StringComparer.Ordinal)
@@ -541,6 +542,7 @@ Public Class GlobHelper
         Dim found As ltfsindex.directory = parent.FindDirectoryByName(childName)
 
         If found Is Nothing Then
+            BeforeCreateDirectory?.Invoke(parent, childName)
             Dim info As DirectoryInfo = Nothing
             Try : info = New DirectoryInfo(absPath)
             Catch : info = Nothing
@@ -1425,6 +1427,8 @@ End Class
 Public NotInheritable Class FileDropHandler
     Implements IMessageFilter, IDisposable
 
+    Public Event FilesDropped(paths As String())
+
 
     Private Const WM_COPYGLOBALDATA As UInteger = 73
 
@@ -1471,11 +1475,8 @@ Public NotInheritable Class FileDropHandler
             Return False
         End If
 
-        If _ContainerControl.AllowDrop Then
-            _ContainerControl.AllowDrop = False
-            Return False
-        End If
-        If (m.Msg = WM_DROPFILES) Then
+        ' WM_DROPFILES is delivered after release; only the receiving Writer may consume it.
+        If m.Msg = WM_DROPFILES AndAlso m.HWnd = _ContainerControl.Handle Then
             Dim handle = m.WParam
             Dim fileNames() As String
             Try
@@ -1486,9 +1487,7 @@ Public NotInheritable Class FileDropHandler
                     Log.Warning("Finishing dropped file handle failed. NativeError={NativeError}.", finishResult.Win32Error)
                 End If
             End Try
-            _ContainerControl.AllowDrop = True
-            _ContainerControl.DoDragDrop(fileNames, DragDropEffects.All)
-            _ContainerControl.AllowDrop = False
+            RaiseEvent FilesDropped(fileNames)
             Return True
         End If
 
@@ -1496,7 +1495,7 @@ Public NotInheritable Class FileDropHandler
     End Function
 
     Public Sub Dispose() Implements IDisposable.Dispose
-        If (_ContainerControl Is Nothing) Then
+        If _ContainerControl IsNot Nothing Then
             If (_DisposeControl AndAlso Not _ContainerControl.IsDisposed) Then
                 _ContainerControl.Dispose()
             End If
