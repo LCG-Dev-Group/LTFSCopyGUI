@@ -11,108 +11,50 @@ impl Drop for Handle {
     }
 }
 
-struct Xxh3_64 {
-    h: xxhash_rust::xxh3::Xxh3,
-}
-impl Xxh3_64 {
-    fn new() -> Self {
-        Self {
-            h: xxhash_rust::xxh3::Xxh3::new(),
-        }
-    }
-    fn update(&mut self, data: &[u8]) {
-        self.h.update(data);
-    }
-    fn finish(&self) -> [u8; 8] {
-        self.h.digest().to_be_bytes()
-    }
-}
-
-struct Xxh3_128 {
-    h: xxhash_rust::xxh3::Xxh3,
-}
-impl Xxh3_128 {
-    fn new() -> Self {
-        Self {
-            h: xxhash_rust::xxh3::Xxh3::new(),
-        }
-    }
-    fn update(&mut self, data: &[u8]) {
-        self.h.update(data);
-    }
-    fn finish(&self) -> [u8; 16] {
-        self.h.digest128().to_be_bytes()
-    }
-}
-
-struct HashSet {
+struct FileHashes {
+    mask: u32,
     sha1: Option<Sha1>,
     sha256: Option<Sha256>,
     sha512: Option<Sha512>,
     md5: Option<Md5>,
     crc32: Option<crc32fast::Hasher>,
     blake3: Option<blake3::Hasher>,
-    xxh3: Option<Xxh3_64>,
-    xxh128: Option<Xxh3_128>,
+    xxh3: Option<xxhash_rust::xxh3::Xxh3>,
 }
 
-fn hex(bytes: &[u8]) -> String {
+fn append_hash(output: &mut String, name: &str, bytes: &[u8]) {
     const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        s.push(DIGITS[(byte >> 4) as usize] as char);
-        s.push(DIGITS[(byte & 0x0F) as usize] as char);
+    if !output.is_empty() {
+        output.push('\t');
     }
-    s
+    output.push_str(name);
+    output.push('=');
+
+    // Write uppercase hexadecimal straight into the ABI result.
+    for &byte in bytes {
+        output.push(DIGITS[(byte >> 4) as usize] as char);
+        output.push(DIGITS[(byte & 15) as usize] as char);
+    }
 }
 
-impl HashSet {
-    fn new(enabled: &FxHashMap<String, bool>) -> io::Result<Self> {
-        Ok(Self {
-            sha1: if *enabled.get("SHA1").unwrap_or(&false) {
-                Some(Sha1::new())
-            } else {
-                None
-            },
-            sha256: if *enabled.get("SHA256").unwrap_or(&false) {
-                Some(Sha256::new())
-            } else {
-                None
-            },
-            sha512: if *enabled.get("SHA512").unwrap_or(&false) {
-                Some(Sha512::new())
-            } else {
-                None
-            },
-            md5: if *enabled.get("MD5").unwrap_or(&false) {
-                Some(Md5::new())
-            } else {
-                None
-            },
-            crc32: if *enabled.get("CRC32").unwrap_or(&false) {
-                Some(crc32fast::Hasher::new())
-            } else {
-                None
-            },
-            blake3: if *enabled.get("BLAKE3").unwrap_or(&false) {
-                Some(blake3::Hasher::new())
-            } else {
-                None
-            },
-            xxh3: if *enabled.get("XxHash3").unwrap_or(&false) {
-                Some(Xxh3_64::new())
-            } else {
-                None
-            },
-            xxh128: if *enabled.get("XxHash128").unwrap_or(&false) {
-                Some(Xxh3_128::new())
-            } else {
-                None
-            },
-        })
+impl FileHashes {
+    fn new(mask: u32) -> Self {
+        // Both xxHash digests use the same streaming state.
+        Self {
+            mask,
+            sha1: (mask & LFR_HASH_SHA1 != 0).then(Sha1::new),
+            sha256: (mask & LFR_HASH_SHA256 != 0).then(Sha256::new),
+            sha512: (mask & LFR_HASH_SHA512 != 0).then(Sha512::new),
+            md5: (mask & LFR_HASH_MD5 != 0).then(Md5::new),
+            crc32: (mask & LFR_HASH_CRC32 != 0).then(crc32fast::Hasher::new),
+            blake3: (mask & LFR_HASH_BLAKE3 != 0).then(blake3::Hasher::new),
+            xxh3: (mask & (LFR_HASH_XXH3 | LFR_HASH_XXH128) != 0)
+                .then(xxhash_rust::xxh3::Xxh3::new),
+        }
     }
 
-    fn update(&mut self, slice: &[u8]) -> io::Result<()> {
+    fn update(&mut self, slice: &[u8]) {
+        // All enabled algorithms consume the same logical bytes in file order.
         if let Some(h) = self.sha1.as_mut() {
             h.update(slice);
         }
@@ -122,6 +64,8 @@ impl HashSet {
         if let Some(h) = self.sha512.as_mut() {
             h.update(slice);
         }
+
+        // Update the remaining digests once per input slice.
         if let Some(h) = self.md5.as_mut() {
             h.update(slice);
         }
@@ -134,42 +78,52 @@ impl HashSet {
         if let Some(h) = self.xxh3.as_mut() {
             h.update(slice);
         }
-        if let Some(h) = self.xxh128.as_mut() {
-            h.update(slice);
-        }
-        Ok(())
     }
 
-    fn finish(&mut self) -> io::Result<String> {
-        let mut parts = Vec::new();
-        if let Some(h) = self.sha1.take() {
-            parts.push(format!("SHA1={}", hex(&h.finalize())));
+    fn finish(self) -> String {
+        // Finalize into fixed-size digests. Both xxHash outputs share one state.
+        let sha1 = self.sha1.map(Digest::finalize);
+        let sha256 = self.sha256.map(Digest::finalize);
+        let sha512 = self.sha512.map(Digest::finalize);
+        let md5 = self.md5.map(Digest::finalize);
+        let crc32 = self.crc32.map(|h| h.finalize().to_be_bytes());
+        let blake3 = self.blake3.map(|h| h.finalize());
+        let xxh3 = self
+            .xxh3
+            .as_ref()
+            .filter(|_| self.mask & LFR_HASH_XXH3 != 0)
+            .map(|h| h.digest().to_be_bytes());
+        let xxh128 = self
+            .xxh3
+            .as_ref()
+            .filter(|_| self.mask & LFR_HASH_XXH128 != 0)
+            .map(|h| h.digest128().to_be_bytes());
+
+        // Keep the field order and numeric byte order used by both ABIs.
+        let fields: [(&str, Option<&[u8]>); 8] = [
+            ("SHA1", sha1.as_deref()),
+            ("SHA256", sha256.as_deref()),
+            ("SHA512", sha512.as_deref()),
+            ("MD5", md5.as_deref()),
+            ("CRC32", crc32.as_ref().map(|v| v.as_slice())),
+            ("BLAKE3", blake3.as_ref().map(|v| v.as_bytes().as_slice())),
+            ("XxHash3", xxh3.as_ref().map(|v| v.as_slice())),
+            ("XxHash128", xxh128.as_ref().map(|v| v.as_slice())),
+        ];
+
+        // Reserve the exact size including '=' and tabs, without a trailing tab.
+        let enabled = fields
+            .into_iter()
+            .filter_map(|(name, bytes)| bytes.map(|v| (name, v)));
+        let len = enabled
+            .clone()
+            .map(|(name, bytes)| name.len() + 2 + bytes.len() * 2)
+            .sum::<usize>()
+            .saturating_sub(1);
+        let mut output = String::with_capacity(len);
+        for (name, bytes) in enabled {
+            append_hash(&mut output, name, bytes);
         }
-        if let Some(h) = self.sha256.take() {
-            parts.push(format!("SHA256={}", hex(&h.finalize())));
-        }
-        if let Some(h) = self.sha512.take() {
-            parts.push(format!("SHA512={}", hex(&h.finalize())));
-        }
-        if let Some(h) = self.md5.take() {
-            parts.push(format!("MD5={}", hex(&h.finalize())));
-        }
-        if let Some(c) = self.crc32.take() {
-            parts.push(format!("CRC32={}", hex(&c.finalize().to_be_bytes())));
-        }
-        if let Some(h) = self.blake3.as_ref() {
-            parts.push(format!(
-                "BLAKE3={}",
-                hex(h.finalize().as_bytes())
-            ));
-        }
-        if let Some(h) = self.xxh3.as_ref() {
-            parts.push(format!("XxHash3={}", hex(&h.finish())));
-        }
-        if let Some(h) = self.xxh128.as_ref() {
-            parts.push(format!("XxHash128={}", hex(&h.finish())));
-        }
-        Ok(parts.join("\t"))
+        output
     }
 }
-

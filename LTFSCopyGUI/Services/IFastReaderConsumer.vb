@@ -15,6 +15,8 @@ Public Interface IFastReaderConsumer
     Sub AdvanceSlot(slot As RustFastReaderProvider.Slot)
     Function GetPerformanceStats() As RustFastReaderProvider.PerformanceStats
     Sub WaitForStreamFillFraction(fraction As Double, cancellationToken As CancellationToken)
-    Function GetCompletedFileHashes(fileIndex As Long) As Dictionary(Of String, String)
+
+    ' Consume once after EOF. A successful copy releases the native result.
+    Function TakeCompletedFileHashes(fileIndex As Long) As Dictionary(Of String, String)
     Sub Cancel()
 End Interface

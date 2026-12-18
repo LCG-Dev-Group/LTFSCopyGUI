@@ -7554,7 +7554,9 @@ Public Class LTFSWriter
         End Try
     End Sub
     Private _fastReaderWaitCancellation As CancellationTokenSource = Nothing
-    Private _fastReaderWaitSuppressed As Integer
+    Private ReadOnly _fastReaderWaitLock As New Object()
+    ' Only the writer tracks the low-water episode, including across file boundaries.
+    Private _skipFastReaderRefill As Boolean
     Private ReadOnly Property FastReaderPauseWatermarkFraction As Double
         Get
             Return My.Settings.LTFSWriter_FastReaderPauseWatermarkFraction
@@ -8138,12 +8140,12 @@ Public Class LTFSWriter
             SnapshotPlannedSource(writeList(CInt(longIndex)), plans(CInt(longIndex)))
         Next
 
-        Dim fastHashes As Dictionary(Of Long, Dictionary(Of String, String)) = Nothing
+        ' The plan only needs the selected digest after each candidate is scanned.
         If useFastReader AndAlso candidates.Count > 0 Then
-            fastHashes = fastProvider.HashFiles(
+            fastProvider.ScanHashes(
                 candidates,
-                Timeout.Infinite,
-                Sub(fileIndex)
+                Sub(fileIndex, hashes) plans(CInt(fileIndex)).ExpectedDedupeHash = GetFastReaderDedupeHash(hashes),
+                hashStarted:=Sub(fileIndex)
                     Dim fr = writeList(CInt(fileIndex))
                     PrintMsg($"{My.Resources.ResText_CHashing} {My.Settings.LTFSWriter_DedupeAlgorithm}: {fr.File.name}  {My.Resources.ResText_Size} {IOManager.FormatSize(fr.File.length)}")
                 End Sub)
@@ -8155,7 +8157,7 @@ Public Class LTFSWriter
             If Not useFastReader Then
                 PrintMsg($"{My.Resources.ResText_CHashing} {My.Settings.LTFSWriter_DedupeAlgorithm}: {fr.File.name}  {My.Resources.ResText_Size} {IOManager.FormatSize(fr.File.length)}")
             End If
-            Dim hash = If(useFastReader, GetFastReaderDedupeHash(fastHashes(longIndex)), ComputeDedupeHash(fr.SourcePath))
+            Dim hash = If(useFastReader, plans(index).ExpectedDedupeHash, ComputeDedupeHash(fr.SourcePath))
             If String.IsNullOrEmpty(hash) Then Throw New IO.IOException($"Unable to calculate dedupe hash: {fr.SourcePath}")
             ValidatePlannedSource(fr, plans(index))
             plans(index).ExpectedDedupeHash = hash
@@ -8283,46 +8285,40 @@ Public Class LTFSWriter
     Private Sub WaitForFastReaderFillFraction(fastProvider As IFastReaderConsumer,
                                                fraction As Double,
                                                operation As String)
-        If Not My.Settings.LTFSWriter_WaitOnBufferEmpty OrElse
-           StopFlag OrElse
-           Threading.Volatile.Read(_fastReaderWaitSuppressed) <> 0 Then
-            PipePause = False
-            Return
-        End If
+        If Not My.Settings.LTFSWriter_WaitOnBufferEmpty OrElse StopFlag Then Return
 
-        PipePause = True
-        Dim writerCancellationSnapshot = Threading.Volatile.Read(_activeWriterCancellation)
-        Dim waitCancellation As CancellationTokenSource
-        If writerCancellationSnapshot Is Nothing Then
-            waitCancellation = New CancellationTokenSource()
-        Else
-            waitCancellation = CancellationTokenSource.CreateLinkedTokenSource(writerCancellationSnapshot.Token)
-        End If
-        Dim previousWaitCancellation = Threading.Interlocked.Exchange(_fastReaderWaitCancellation, waitCancellation)
-        If previousWaitCancellation IsNot Nothing Then
+        ' Publish the wait before displaying a pause. The menu can only cancel
+        ' this linked token, never the writer or the next wait.
+        Dim writer = Threading.Volatile.Read(_activeWriterCancellation)
+        Dim writerToken = If(writer Is Nothing, CancellationToken.None, writer.Token)
+        Using waitCancellation = CancellationTokenSource.CreateLinkedTokenSource(writerToken)
+            SyncLock _fastReaderWaitLock
+                _fastReaderWaitCancellation = waitCancellation
+                PipePause = True
+            End SyncLock
+
+            ' A skipped fill still needs a real data block from ReadSlot.
             Try
-                previousWaitCancellation.Cancel()
-            Catch ex As ObjectDisposedException
+                Dim before = fastProvider.GetPerformanceStats()
+                Dim timer = Stopwatch.StartNew()
+                fastProvider.WaitForStreamFillFraction(fraction, waitCancellation.Token)
+                timer.Stop()
+                LogFastReaderFillStats(operation, before, fastProvider.GetPerformanceStats(), timer.Elapsed)
+            Catch ex As OperationCanceledException When waitCancellation.IsCancellationRequested AndAlso
+                    Not writerToken.IsCancellationRequested AndAlso Not StopFlag
+                PrintMsg($"fastreader {operation} wait skipped", LogOnly:=True, IsWarn:=False)
+            Finally
+                ' A native wait can finish normally while the menu cancels it.
+                ' Detach the token before disposal and account for that race here.
+                SyncLock _fastReaderWaitLock
+                    _fastReaderWaitCancellation = Nothing
+                    _skipFastReaderRefill = waitCancellation.IsCancellationRequested AndAlso
+                        Not writerToken.IsCancellationRequested AndAlso Not StopFlag
+                    PipePause = False
+                End SyncLock
+                PipeBufferLength = fastProvider.BufferedBytes
             End Try
-        End If
-        If Threading.Volatile.Read(_fastReaderWaitSuppressed) <> 0 Then waitCancellation.Cancel()
-
-        Try
-            Dim before = fastProvider.GetPerformanceStats()
-            Dim timer = Stopwatch.StartNew()
-            _fastReaderWaitCancellation = waitCancellation
-            fastProvider.WaitForStreamFillFraction(fraction, waitCancellation.Token)
-            timer.Stop()
-            LogFastReaderFillStats(operation, before, fastProvider.GetPerformanceStats(), timer.Elapsed)
-        Catch ex As OperationCanceledException When waitCancellation.IsCancellationRequested AndAlso Not StopFlag
-            PrintMsg($"fastreader {operation} wait cancelled", LogOnly:=True, IsWarn:=True)
-        Finally
-            Threading.Interlocked.CompareExchange(_fastReaderWaitCancellation, Nothing, waitCancellation)
-            ResetFastReaderBufferWait()
-            waitCancellation.Dispose()
-            PipeBufferLength = fastProvider.BufferedBytes
-            PipePause = False
-        End Try
+        End Using
     End Sub
 
     Private Function GetFastReaderWatermark(capacity As Long, fraction As Double) As Long
@@ -8331,18 +8327,23 @@ Public Class LTFSWriter
     End Function
 
     Private Sub WaitForFastReaderRefill(fastProvider As IFastReaderConsumer)
-        If Not My.Settings.LTFSWriter_WaitOnBufferEmpty OrElse
-           StopFlag OrElse
-           Threading.Volatile.Read(_fastReaderWaitSuppressed) <> 0 Then
+        If Not My.Settings.LTFSWriter_WaitOnBufferEmpty OrElse StopFlag Then
+            _skipFastReaderRefill = False
             PipePause = False
             Return
         End If
 
+        ' Resume the normal low-water trigger once the buffer recovers.
         Dim buffered = fastProvider.BufferedBytes
         PipeBufferLength = buffered
         Dim capacity = fastProvider.BufferCapacityBytes
         Dim lowWater = GetFastReaderWatermark(capacity, FastReaderPauseWatermarkFraction)
-        If Not PipePause AndAlso buffered > lowWater Then Return
+        If buffered > lowWater Then _skipFastReaderRefill = False
+        If Not PipePause Then
+            If buffered > lowWater OrElse _skipFastReaderRefill Then Return
+            ' The complete tail is already available, even below the low watermark.
+            If buffered >= fastProvider.RemainingBytes Then Return
+        End If
 
         PrintMsg($"fastreader refill paused: buffered={IOManager.FormatSize(buffered)} low_water={IOManager.FormatSize(lowWater)} resume_water={IOManager.FormatSize(GetFastReaderWatermark(capacity, FastReaderResumeWatermarkFraction))}",
                  LogOnly:=True,
@@ -8355,20 +8356,12 @@ Public Class LTFSWriter
         WaitForFastReaderFillFraction(fastProvider, FastReaderResumeWatermarkFraction, "initial fill")
     End Sub
 
-    Private Sub ResetFastReaderBufferWait()
-        Threading.Interlocked.Exchange(_fastReaderWaitSuppressed, 0)
-    End Sub
-
     Private Sub StopFastReaderBufferWait()
-        PipePause = False
-        Dim waitCancellation = Threading.Volatile.Read(_fastReaderWaitCancellation)
-        If waitCancellation IsNot Nothing Then
-            Try
-                Threading.Interlocked.Exchange(_fastReaderWaitSuppressed, 1)
-                waitCancellation.Cancel()
-            Catch ex As ObjectDisposedException
-            End Try
-        End If
+        ' Serialize cancellation with disposal. Repeated clicks affect only this wait.
+        SyncLock _fastReaderWaitLock
+            PipePause = False
+            _fastReaderWaitCancellation?.Cancel()
+        End SyncLock
     End Sub
 
     Private Sub LogFastReaderFillStats(operation As String,
@@ -8534,53 +8527,61 @@ Public Class LTFSWriter
                 While Not succ
                     Dim sense As Byte()
                     Dim writeCallNumber = writeCallCount + 1
-                    Dim tapeWriteTimer = Stopwatch.StartNew()
-                    Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(LTFSWriter))
-                        Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
-                            Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
-                                Using eventTypeScope As IDisposable = LogContext.PushProperty("EventType", "TapeWriteCall")
-                                    Log.Information("Fast reader tape write call started. FileIndex={FileIndex} FileName={FileName} WriteCall={WriteCall} FileOffset={FileOffset} SlotLength={SlotLength} FileRemainingBytes={FileRemainingBytes} BufferedBytes={BufferedBytes} OccupiedSlots={OccupiedSlots} FastReaderRemainingBytes={FastReaderRemainingBytes}.",
-                                                    fileIndex,
-                                                    fr.File.name,
-                                                    writeCallNumber,
-                                                    slot.FileOffset,
-                                                    slot.Length,
-                                                    remainingInFile,
-                                                    fastProvider.BufferedBytes,
-                                                    fastProvider.OccupiedSlotCount,
-                                                    fastProvider.RemainingBytes)
-                                End Using
-                            End Using
-                        End Using
-                    End Using
-                    Try
-                        writeCallCount = writeCallNumber
-                        sense = TapeUtils.Write(driveHandle, slot.DataPtr, CUInt(slot.Length), True)
-                        tapeWriteTimer.Stop()
+                    ' Skip scopes and native statistics when information logging is off.
+                    Dim traceWrite = Serilog.Log.IsEnabled(Serilog.Events.LogEventLevel.Information)
+                    If traceWrite Then
+                        Dim blockStats = fastProvider.GetPerformanceStats()
                         Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(LTFSWriter))
                             Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
                                 Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
                                     Using eventTypeScope As IDisposable = LogContext.PushProperty("EventType", "TapeWriteCall")
-                                        Log.Information("Fast reader tape write call completed. FileIndex={FileIndex} FileName={FileName} WriteCall={WriteCall} FileOffset={FileOffset} SlotLength={SlotLength} ElapsedMilliseconds={ElapsedMilliseconds} SenseByte2={SenseByte2} BufferedBytes={BufferedBytes} OccupiedSlots={OccupiedSlots} FastReaderRemainingBytes={FastReaderRemainingBytes}.",
+                                        Log.Information("Fast reader tape write call started. FileIndex={FileIndex} FileName={FileName} WriteCall={WriteCall} FileOffset={FileOffset} SlotLength={SlotLength} FileRemainingBytes={FileRemainingBytes} BufferedBytes={BufferedBytes} OccupiedSlots={OccupiedSlots} FastReaderRemainingBytes={FastReaderRemainingBytes}.",
                                                         fileIndex,
                                                         fr.File.name,
                                                         writeCallNumber,
                                                         slot.FileOffset,
                                                         slot.Length,
-                                                        tapeWriteTimer.Elapsed.TotalMilliseconds,
-                                                        If(sense Is Nothing OrElse sense.Length <= 2, -1, CInt(sense(2))),
-                                                        fastProvider.BufferedBytes,
-                                                        fastProvider.OccupiedSlotCount,
+                                                        remainingInFile,
+                                                        blockStats.BufferedBytes,
+                                                        blockStats.OccupiedSlots,
                                                         fastProvider.RemainingBytes)
                                     End Using
                                 End Using
                             End Using
                         End Using
+                    End If
+
+                    ' Measure the device call independently of the start log.
+                    Dim tapeWriteStarted = Stopwatch.GetTimestamp()
+                    Try
+                        writeCallCount = writeCallNumber
+                        sense = TapeUtils.Write(driveHandle, slot.DataPtr, CUInt(slot.Length), True)
+                        If traceWrite Then
+                            Dim blockStats = fastProvider.GetPerformanceStats()
+                            Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(LTFSWriter))
+                                Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
+                                    Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
+                                        Using eventTypeScope As IDisposable = LogContext.PushProperty("EventType", "TapeWriteCall")
+                                            Log.Information("Fast reader tape write call completed. FileIndex={FileIndex} FileName={FileName} WriteCall={WriteCall} FileOffset={FileOffset} SlotLength={SlotLength} ElapsedMilliseconds={ElapsedMilliseconds} SenseByte2={SenseByte2} BufferedBytes={BufferedBytes} OccupiedSlots={OccupiedSlots} FastReaderRemainingBytes={FastReaderRemainingBytes}.",
+                                                            fileIndex,
+                                                            fr.File.name,
+                                                            writeCallNumber,
+                                                            slot.FileOffset,
+                                                            slot.Length,
+                                                            (Stopwatch.GetTimestamp() - tapeWriteStarted) * 1000.0 / Stopwatch.Frequency,
+                                                            If(sense Is Nothing OrElse sense.Length <= 2, -1, CInt(sense(2))),
+                                                            blockStats.BufferedBytes,
+                                                            blockStats.OccupiedSlots,
+                                                            fastProvider.RemainingBytes)
+                                        End Using
+                                    End Using
+                                End Using
+                            End Using
+                        End If
                         SyncLock p
                             p.BlockNumber = CULng(p.BlockNumber + 1)
                         End SyncLock
                     Catch ex As Exception
-                        tapeWriteTimer.Stop()
                         Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(LTFSWriter))
                             Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
                                 Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
@@ -8591,7 +8592,7 @@ Public Class LTFSWriter
                                                   writeCallNumber,
                                                   slot.FileOffset,
                                                   slot.Length,
-                                                  tapeWriteTimer.Elapsed.TotalMilliseconds,
+                                                  (Stopwatch.GetTimestamp() - tapeWriteStarted) * 1000.0 / Stopwatch.Frequency,
                                                   remainingInFile,
                                                   fastProvider.BufferedBytes,
                                                   fastProvider.OccupiedSlotCount,
@@ -8671,6 +8672,10 @@ Public Class LTFSWriter
             Finally
                 fastProvider.AdvanceSlot(slot)
             End Try
+
+            ' Rearm after consuming the last available block. An empty initial
+            ' fill must still allow the first block through before rearming.
+            If _skipFastReaderRefill AndAlso fastProvider.BufferedBytes = 0 Then _skipFastReaderRefill = False
             If Flush AndAlso CheckFlush() Then
                 If My.Settings.LTFSWriter_PowerPolicyOnWriteBegin <> Guid.Empty Then
                     Process.Start(New ProcessStartInfo With {.FileName = "powercfg",
@@ -8774,7 +8779,7 @@ Public Class LTFSWriter
             End Using
         End If
         If Not StopFlag Then
-            Dim hashes = fastProvider.GetCompletedFileHashes(fileIndex)
+            Dim hashes = fastProvider.TakeCompletedFileHashes(fileIndex)
             If fr.IsDirectTapeCopy AndAlso fr.DirectCopyTrustedHashes IsNot Nothing Then
                 For Each expected In fr.DirectCopyTrustedHashes
                     Dim actual As String = Nothing
@@ -8860,7 +8865,7 @@ Public Class LTFSWriter
                     SetStatusLight(LWStatus.Busy)
                     StartTime = Now
                     PipePause = False
-                    ResetFastReaderBufferWait()
+                    _skipFastReaderRefill = False
                     PrintMsg("", True)
                     PrintMsg($"Position = {GetPos.ToString()}", LogOnly:=True)
                     PrintMsg(My.Resources.ResText_PrepW)
@@ -9055,7 +9060,6 @@ Public Class LTFSWriter
                         Dim lastpos As New TapeUtils.PositionData(driveHandle)
                         TapeUtils.SetBlockSize(driveHandle, plabel.blocksize)
                         For i As Integer = 0 To WriteList.Count - 1
-                            If useFastReader AndAlso i > 0 Then ResetFastReaderBufferWait()
                             'If i < WriteList.Count - 1 Then
                             '    Dim CFNum As Integer = i
                             '    Dim dl As New LTFSWriter.FileRecord.PreReadFinishedEventHandler(
@@ -10072,7 +10076,7 @@ Public Class LTFSWriter
                             writerCancellation = Nothing
                         End Try
                     End If
-                    ResetFastReaderBufferWait()
+                    _skipFastReaderRefill = False
                     ' Keep the Writer occupied through status refresh and the optional index prompt.
                     Dim updatingIndex = False
                     Try

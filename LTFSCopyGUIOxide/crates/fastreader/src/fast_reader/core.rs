@@ -215,24 +215,54 @@ struct NativeFileTask {
     selected: bool,
 }
 
+enum NativePayload {
+    Large {
+        buffer: AlignedBuffer,
+        length: usize,
+    },
+    Small(CachedSmallFile),
+    Eof,
+}
+
 struct NativeSlot {
-    buffer: Box<[u8]>,
-    token: u64,
+    payload: NativePayload,
     file_index: u64,
     file_offset: u64,
-    length: u32,
-    flags: u32,
-    full: bool,
+}
+
+impl NativeSlot {
+    fn data(&self) -> &[u8] {
+        match &self.payload {
+            NativePayload::Large { buffer, length } => buffer.as_slice(*length),
+            NativePayload::Small(file) => &file.data,
+            NativePayload::Eof => &[],
+        }
+    }
 }
 
 struct NativeState {
-    slots: Vec<NativeSlot>,
-    files: FxHashMap<u64, NativeFileTask>,
-    file_order: Vec<u64>,
-    write_index: u64,
-    read_index: u64,
+    // The consumer keeps the head occupied until the final tape block is released.
+    ready: Box<[Option<NativeSlot>]>,
+    head: usize,
+    head_offset: usize,
+    tail: usize,
+    free: Box<[Option<AlignedBuffer>]>,
+    free_count: usize,
+    small_pool: std::sync::Weak<SmallShared>,
+
+    // The output lock protects the byte window and the current FFI token.
+    token: u64,
+    capacity_bytes: u64,
+    slot_size: usize,
+    waiting_for_space: bool,
+    readers_waiting: usize,
+    pending_bytes: usize,
     buffered_bytes: u64,
     occupied_slots: usize,
+
+    // File selection, progress and completion are protected by the same lock.
+    files: FxHashMap<u64, NativeFileTask>,
+    file_order: Vec<u64>,
     selected_bytes: u64,
     started: bool,
     done: bool,
@@ -265,8 +295,9 @@ struct NativeWorkerWatch {
     cancel_error: Option<i32>,
 }
 
+#[derive(Clone, Copy)]
 struct NativeConfig {
-    slot_size: usize,
+    output_size: usize,
     read_chunk_size: usize,
     queue_depth: usize,
     capacity_bytes: u64,
@@ -305,4 +336,3 @@ pub struct LfrContext {
     worker: Mutex<Option<JoinHandle<()>>>,
     worker_watchdog: Mutex<Option<JoinHandle<()>>>,
 }
-

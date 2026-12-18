@@ -270,9 +270,7 @@ fn bridge_validate_config(config: &LfrBridgeConfig) -> Result<(usize, usize, usi
         return Err(LFR_INVALID);
     }
     let slot_count = config.capacity_bytes / config.slot_size as u64;
-    if !(2..=BRIDGE_MAX_SLOT_COUNT).contains(&slot_count)
-        || slot_count > usize::MAX as u64
-    {
+    if !(2..=BRIDGE_MAX_SLOT_COUNT).contains(&slot_count) || slot_count > usize::MAX as u64 {
         return Err(LFR_INVALID);
     }
     let slot_count = slot_count as usize;
@@ -796,6 +794,30 @@ pub unsafe extern "system" fn lfr_bridge_get_file_hashes(
 }
 
 #[unsafe(no_mangle)]
+/// Consumes a bridge result only after a successful copy.
+///
+/// # Safety
+/// The context and output pointers must satisfy `lfr_bridge_get_file_hashes`.
+pub unsafe extern "system" fn lfr_bridge_take_file_hashes(
+    context: *mut LfrBridgeContext,
+    file_index: i64,
+    buffer: *mut u8,
+    capacity: u32,
+    written: *mut u32,
+) -> i32 {
+    let context = match bridge_context(context) {
+        Ok(value) => value,
+        Err(code) => return code,
+    };
+
+    // EOF data has already been copied out of the shared ring.
+    match context.completed_hashes.lock() {
+        Ok(mut results) => take_file_hashes(&mut results, file_index, buffer, capacity, written),
+        Err(_) => LFR_ERROR,
+    }
+}
+
+#[unsafe(no_mangle)]
 /// Copies the bridge's terminal error, if any, to the caller's buffer.
 ///
 /// # Safety
@@ -1304,8 +1326,7 @@ unsafe fn bridge_stream_file(
     }
 
     let result = (|| -> io::Result<()> {
-        let enabled = native_hash_options(context.header().hash_mask);
-        let mut hashes = HashSet::new(&enabled)?;
+        let mut hashes = FileHashes::new(context.header().hash_mask);
         let target_slot_size = context.header().slot_size as usize;
         let mut source_buffer = vec![0u8; source_block_size as usize];
         let mut target_buffer = Vec::with_capacity(target_slot_size);
@@ -1362,7 +1383,7 @@ unsafe fn bridge_stream_file(
                     source_offset += copy;
                     if target_buffer.len() == target_slot_size {
                         let hash_started = Instant::now();
-                        hashes.update(&target_buffer)?;
+                        hashes.update(&target_buffer);
                         context.header().hash_ns.fetch_add(
                             hash_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
                             Ordering::Relaxed,
@@ -1395,7 +1416,7 @@ unsafe fn bridge_stream_file(
         }
         if !target_buffer.is_empty() {
             let hash_started = Instant::now();
-            hashes.update(&target_buffer)?;
+            hashes.update(&target_buffer);
             context.header().hash_ns.fetch_add(
                 hash_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
                 Ordering::Relaxed,
@@ -1421,7 +1442,7 @@ unsafe fn bridge_stream_file(
             ));
         }
         let hash_started = Instant::now();
-        let hashes = hashes.finish()?;
+        let hashes = hashes.finish();
         context.header().hash_ns.fetch_add(
             hash_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
             Ordering::Relaxed,

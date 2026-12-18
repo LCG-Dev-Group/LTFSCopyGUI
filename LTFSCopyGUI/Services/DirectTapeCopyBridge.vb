@@ -118,12 +118,12 @@ Friend NotInheritable Class DirectTapeCopyNative
     Friend Shared ReadOnly lfr_bridge_release_slot As lfr_bridge_release_slotFn = OxideLibrary.Bind(Of lfr_bridge_release_slotFn)(NameOf(lfr_bridge_release_slot))
 
     <UnmanagedFunctionPointer(CallingConvention.Winapi)>
-    Friend Delegate Function lfr_bridge_get_file_hashesFn(context As IntPtr,
+    Friend Delegate Function lfr_bridge_take_file_hashesFn(context As IntPtr,
                                                        fileIndex As Long,
                                                        <Out> buffer As Byte(),
                                                        capacity As UInteger,
                                                        ByRef written As UInteger) As Integer
-    Friend Shared ReadOnly lfr_bridge_get_file_hashes As lfr_bridge_get_file_hashesFn = OxideLibrary.Bind(Of lfr_bridge_get_file_hashesFn)(NameOf(lfr_bridge_get_file_hashes))
+    Friend Shared ReadOnly lfr_bridge_take_file_hashes As lfr_bridge_take_file_hashesFn = OxideLibrary.Bind(Of lfr_bridge_take_file_hashesFn)(NameOf(lfr_bridge_take_file_hashes))
 
     <UnmanagedFunctionPointer(CallingConvention.Winapi)>
     Friend Delegate Function lfr_bridge_last_errorFn(context As IntPtr,
@@ -298,7 +298,7 @@ Public NotInheritable Class DirectTapeCopyBridgeConsumer
 
     Public ReadOnly Property BufferCapacityBytes As Long Implements IFastReaderConsumer.BufferCapacityBytes
         Get
-            Return If(_context = IntPtr.Zero, _capacity, CLng(DirectTapeCopyNative.lfr_bridge_buffer_capacity(_context)))
+            Return _capacity
         End Get
     End Property
 
@@ -364,12 +364,12 @@ Public NotInheritable Class DirectTapeCopyBridgeConsumer
         End While
     End Sub
 
-    Public Function GetCompletedFileHashes(fileIndex As Long) As Dictionary(Of String, String) Implements IFastReaderConsumer.GetCompletedFileHashes
+    Public Function TakeCompletedFileHashes(fileIndex As Long) As Dictionary(Of String, String) Implements IFastReaderConsumer.TakeCompletedFileHashes
         ThrowIfDisposed()
         Dim result = DirectTapeCopyNative.ReadText(_context,
                                                     Function(buffer, capacity)
                                                         Dim written As UInteger
-                                                        Dim code = DirectTapeCopyNative.lfr_bridge_get_file_hashes(_context, fileIndex, buffer, capacity, written)
+                                                        Dim code = DirectTapeCopyNative.lfr_bridge_take_file_hashes(_context, fileIndex, buffer, capacity, written)
                                                         Return New DirectTapeCopyNative.TextResult With {.Code = code, .Written = written}
                                                     End Function)
         DirectTapeCopyNative.ThrowResult(_context, result.Code, $"get file {fileIndex} hashes")

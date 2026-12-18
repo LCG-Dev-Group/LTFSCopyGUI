@@ -35,8 +35,14 @@ impl AlignedBuffer {
     }
 
     fn as_slice(&self, len: usize) -> &[u8] {
-        debug_assert!(len <= self.layout.size());
+        assert!(len <= self.layout.size());
         unsafe { std::slice::from_raw_parts(self.pointer.as_ptr(), len) }
+    }
+
+    fn copy_from(&mut self, data: &[u8]) {
+        assert!(data.len() <= self.layout.size());
+        // The destination is an exclusively owned, idle output buffer.
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.as_mut_ptr(), data.len()) }
     }
 }
 
@@ -155,6 +161,17 @@ enum AsyncReaderRunError {
     Consumer(io::Error),
 }
 
+fn request_for_completion(
+    requests: &mut [ReadRequest],
+    overlapped: *mut OVERLAPPED,
+) -> Option<&mut ReadRequest> {
+    let base = requests.as_ptr().addr() + std::mem::offset_of!(ReadRequest, overlapped);
+    let delta = overlapped.addr().checked_sub(base)?;
+    let index = delta / std::mem::size_of::<ReadRequest>();
+    let request = requests.get_mut(index)?;
+    std::ptr::eq(&request.overlapped, overlapped).then_some(request)
+}
+
 fn completed_request_at(requests: &[ReadRequest], offset: u64) -> Option<usize> {
     requests.iter().position(|request| {
         request.offset == offset && matches!(request.state, RequestState::Completed(_))
@@ -166,11 +183,12 @@ impl AsyncSequentialReader {
         path: &str,
         expected_len: u64,
         start_offset: u64,
-        chunk_size: usize,
+        sizes: ReadSizes,
         cancel_event: HANDLE,
         queue_depth: usize,
         io_policy: ReaderIoPolicy,
     ) -> io::Result<Self> {
+        let chunk_size = sizes.requested;
         if is_cancelled(cancel_event) {
             return Err(cancelled_error());
         }
@@ -212,6 +230,13 @@ impl AsyncSequentialReader {
         }
         let file = Handle(file);
         let (transfer_alignment, buffer_alignment) = direct_io_requirements(file.0);
+        // Prefer a pool-sized read only when the device accepts it. Reopens
+        // and look-ahead readers apply the same choice to their own handle.
+        let chunk_size = if sizes.preferred.is_multiple_of(transfer_alignment) {
+            sizes.preferred
+        } else {
+            chunk_size
+        };
         if !chunk_size.is_multiple_of(transfer_alignment) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -382,16 +407,12 @@ impl AsyncSequentialReader {
         }
 
         for entry in &entries[..removed as usize] {
-            let Some(request) = self
-                .requests
-                .iter_mut()
-                .find(|request| std::ptr::eq(&request.overlapped, entry.lpOverlapped))
-            else {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "unknown IOCP completion",
-                ));
-            };
+            // Index the stable request array, then validate the exact field
+            // address before using the completion packet.
+            let request = request_for_completion(&mut self.requests, entry.lpOverlapped)
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "unknown IOCP completion")
+                })?;
             if !matches!(request.state, RequestState::InFlight) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -428,25 +449,38 @@ impl AsyncSequentialReader {
 
     fn run<F>(&mut self, mut consume: F) -> Result<(), AsyncReaderRunError>
     where
-        F: FnMut(u64, &[u8]) -> io::Result<()>,
+        F: FnMut(u64, &mut AlignedBuffer, usize) -> io::Result<()>,
     {
         // A reader may already contain a few requests submitted while the
         // preceding file is being consumed. Fill the rest of the queue here.
         self.prime().map_err(AsyncReaderRunError::Io)?;
+        // Priming submits in array order, including after reopen. Each consumed
+        // request is then resubmitted at the end of the same cycle.
+        let mut index = 0;
         while self.next_consume < self.file_len {
             if is_cancelled(self.cancel_event) {
                 return Err(AsyncReaderRunError::Io(cancelled_error()));
             }
-            let next_ready = completed_request_at(&self.requests, self.next_consume);
-            let Some(index) = next_ready else {
-                self.receive_completions()
-                    .map_err(AsyncReaderRunError::Io)?;
-                continue;
-            };
+            // Later requests may complete first. Wait for the expected one
+            // without scanning the whole queue on every completion.
+            if self.requests[index].offset != self.next_consume {
+                let Some(found) = completed_request_at(&self.requests, self.next_consume) else {
+                    return Err(AsyncReaderRunError::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unexpected read request order",
+                    )));
+                };
+                index = found;
+            }
 
             let result = match self.requests[index].state {
                 RequestState::Completed(result) => result,
-                _ => unreachable!(),
+                RequestState::InFlight => {
+                    self.receive_completions()
+                        .map_err(AsyncReaderRunError::Io)?;
+                    continue;
+                }
+                RequestState::Idle => unreachable!(),
             };
             let transferred = result.map_err(|code| {
                 AsyncReaderRunError::Io(io::Error::from_raw_os_error(code as i32))
@@ -462,14 +496,20 @@ impl AsyncSequentialReader {
                     ),
                 )));
             }
-            consume(
-                self.requests[index].offset,
-                self.requests[index].buffer.as_slice(logical as usize),
-            )
-            .map_err(AsyncReaderRunError::Consumer)?;
+            // Only completed requests can exchange buffers. The OVERLAPPED
+            // stays in place and the next submission uses an identical layout.
+            let request = &mut self.requests[index];
+            let layout = request.buffer.layout;
+            consume(request.offset, &mut request.buffer, logical as usize)
+                .map_err(AsyncReaderRunError::Consumer)?;
+            assert_eq!(request.buffer.layout, layout);
             self.next_consume += logical as u64;
             self.requests[index].state = RequestState::Idle;
             self.submit(index).map_err(AsyncReaderRunError::Io)?;
+            index += 1;
+            if index == self.requests.len() {
+                index = 0;
+            }
         }
         Ok(())
     }
@@ -607,8 +647,23 @@ fn exhausted_file_read_error(
     )
 }
 
-struct ReaderPreparationPlan {
-    chunk_size: usize,
+#[derive(Clone, Copy)]
+struct ReadSizes {
+    requested: usize,
+    preferred: usize,
+}
+
+impl From<usize> for ReadSizes {
+    fn from(size: usize) -> Self {
+        Self {
+            requested: size,
+            preferred: size,
+        }
+    }
+}
+
+struct ReaderPreparationPlan<S> {
+    chunk_size: S,
     queue_depth: usize,
     prime_depth: usize,
     cancel_event: HANDLE,
@@ -619,7 +674,7 @@ struct ReaderPreparationPlan {
 fn prepare_reader_once(
     path: &str,
     expected_len: u64,
-    plan: ReaderPreparationPlan,
+    plan: ReaderPreparationPlan<impl Into<ReadSizes>>,
 ) -> io::Result<AsyncSequentialReader> {
     let ReaderPreparationPlan {
         chunk_size,
@@ -633,7 +688,7 @@ fn prepare_reader_once(
         path,
         expected_len,
         0,
-        chunk_size,
+        chunk_size.into(),
         cancel_event,
         queue_depth,
         io_policy,
@@ -646,7 +701,7 @@ fn prepare_reader_once(
 }
 
 struct OverlappedReadPlan {
-    chunk_size: usize,
+    chunk_size: ReadSizes,
     queue_depth: usize,
     cancel_event: HANDLE,
     io_policy: ReaderIoPolicy,
@@ -663,7 +718,7 @@ fn read_file_overlapped_with_depth<F, D>(
     mut consume: F,
 ) -> io::Result<()>
 where
-    F: FnMut(u64, &[u8]) -> io::Result<()>,
+    F: FnMut(u64, &mut AlignedBuffer, usize) -> io::Result<()>,
     D: FnMut(),
 {
     let OverlappedReadPlan {
@@ -755,7 +810,7 @@ where
             }
         };
 
-        let run_result = reader.run(|offset, slice| {
+        let run_result = reader.run(|offset, buffer, length| {
             if offset != next_offset {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -764,8 +819,8 @@ where
                     ),
                 ));
             }
-            consume(offset, slice)?;
-            next_offset = next_offset.saturating_add(slice.len() as u64);
+            consume(offset, buffer, length)?;
+            next_offset += length as u64;
             Ok(())
         });
 
@@ -806,7 +861,7 @@ fn read_file_overlapped<F>(
     chunk_size: usize,
     cancel_event: HANDLE,
     io_policy: ReaderIoPolicy,
-    consume: F,
+    mut consume: F,
 ) -> io::Result<()>
 where
     F: FnMut(u64, &[u8]) -> io::Result<()>,
@@ -815,7 +870,7 @@ where
         path,
         expected_len,
         OverlappedReadPlan {
-            chunk_size,
+            chunk_size: chunk_size.into(),
             queue_depth: IO_QUEUE_DEPTH,
             cancel_event,
             io_policy,
@@ -824,7 +879,7 @@ where
             initial_error: None,
         },
         || {},
-        consume,
+        |offset, buffer, length| consume(offset, buffer.as_slice(length)),
     )
 }
 
@@ -838,4 +893,3 @@ const SMALL_BUFFER_CLASSES: [usize; 7] = [
     4 * 1024 * 1024,
 ];
 const SMALL_QUEUE_CLASS_COUNT: usize = SMALL_BUFFER_CLASSES.len() + 1;
-

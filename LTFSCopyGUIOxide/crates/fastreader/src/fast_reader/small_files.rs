@@ -5,6 +5,16 @@ struct SmallFileTask {
     path: String,
 }
 
+impl From<&NativeFileTask> for SmallFileTask {
+    fn from(file: &NativeFileTask) -> Self {
+        Self {
+            index: file.index,
+            len: file.len,
+            path: file.path.clone(),
+        }
+    }
+}
+
 enum SmallFileStatus {
     Pending,
     Opening,
@@ -34,6 +44,7 @@ struct SmallFileState {
     queues: [VecDeque<SmallQueueItem>; SMALL_QUEUE_CLASS_COUNT],
     next_queue_generation: u64,
     buffers: FxHashMap<usize, Vec<Vec<u8>>>,
+    idle_bytes: usize,
     active_files: usize,
     reserved_bytes: usize,
     max_active_files: usize,
@@ -49,6 +60,7 @@ impl SmallFileState {
             queues: std::array::from_fn(|_| VecDeque::new()),
             next_queue_generation: 0,
             buffers: FxHashMap::default(),
+            idle_bytes: 0,
             active_files: 0,
             reserved_bytes: 0,
             max_active_files: 0,
@@ -58,24 +70,41 @@ impl SmallFileState {
         }
     }
 
-    fn take_buffer(&mut self, capacity: usize) -> Vec<u8> {
+    fn take_buffer(&mut self, capacity: usize, limit: usize) -> Vec<u8> {
+        // The caller already reserved this class. Reuse moves bytes from
+        // the idle pool to the active budget without another allocation.
         if capacity == 0 {
             return Vec::new();
         }
-        let mut buffer = self
-            .buffers
-            .get_mut(&capacity)
-            .and_then(Vec::pop)
-            .unwrap_or_else(|| vec![0u8; capacity]);
-        buffer.resize(capacity, 0);
-        buffer
+        if let Some(buffer) = self.buffers.get_mut(&capacity).and_then(Vec::pop) {
+            self.idle_bytes -= capacity;
+            return buffer;
+        }
+
+        // On a class miss, evict large idle buffers first. A reservation
+        // needed for the current file must never wait on cached memory.
+        let available = limit - self.reserved_bytes;
+        for class in SMALL_BUFFER_CLASSES.iter().rev() {
+            if self.idle_bytes <= available {
+                break;
+            }
+            if let Some(buffers) = self.buffers.get_mut(class) {
+                let count = (self.idle_bytes - available)
+                    .div_ceil(*class)
+                    .min(buffers.len());
+                buffers.truncate(buffers.len() - count);
+                self.idle_bytes -= count * class;
+            }
+        }
+        Vec::with_capacity(capacity)
     }
 
     fn return_buffer(&mut self, mut buffer: Vec<u8>, capacity: usize) {
-        if capacity == 0 {
+        if capacity == 0 || self.shutdown {
             return;
         }
         buffer.clear();
+        self.idle_bytes += capacity;
         self.buffers.entry(capacity).or_default().push(buffer);
     }
 
@@ -241,6 +270,16 @@ struct CachedSmallFile {
     reserved: usize,
 }
 
+impl SmallShared {
+    fn release(&self, index: u64, cached: CachedSmallFile) {
+        let mut state = self.state.lock().unwrap();
+        state.entries.remove(&index);
+        state.reserved_bytes -= cached.reserved;
+        state.return_buffer(cached.data, cached.reserved);
+        self.changed.notify_all();
+    }
+}
+
 struct SmallFilePool {
     shared: Arc<SmallShared>,
     completion_port: Handle,
@@ -318,7 +357,8 @@ fn small_failure(
 ) {
     let mut state = shared.state.lock().unwrap();
     state.active_files = state.active_files.saturating_sub(1);
-    buffer.resize(reserved, 0);
+    // A retry writes from offset zero even after a partial read.
+    buffer.clear();
     if let Some(entry) = state.entries.get_mut(&index) {
         // Keep the original reservation across retry backoff. Releasing it
         // here lets later prefetched files consume the whole budget, after
@@ -397,14 +437,17 @@ fn small_open_worker(shared: Arc<SmallShared>, worker_id: usize) {
                     };
                     state.active_files += 1;
                     let (reserved, buffer) = match retry_buffer {
-                        Some((mut buffer, retained)) => {
+                        Some((buffer, retained)) => {
                             debug_assert_eq!(retained, reserved);
-                            buffer.resize(retained, 0);
+                            debug_assert!(buffer.is_empty());
                             (retained, buffer)
                         }
                         None => {
                             state.reserved_bytes += reserved;
-                            (reserved, state.take_buffer(reserved))
+                            (
+                                reserved,
+                                state.take_buffer(reserved, shared.inflight_byte_limit),
+                            )
                         }
                     };
                     state.max_active_files = state.max_active_files.max(state.active_files);
@@ -497,7 +540,9 @@ fn small_open_worker(shared: Arc<SmallShared>, worker_id: usize) {
         let ok = unsafe {
             ReadFile(
                 operation.file.0,
-                operation.buffer.as_mut_ptr(),
+                operation.buffer.spare_capacity_mut()[..operation.expected as usize]
+                    .as_mut_ptr()
+                    .cast(),
                 operation.expected,
                 null_mut(),
                 &mut operation.overlapped,
@@ -749,7 +794,12 @@ fn small_completion_worker(shared: Arc<SmallShared>) {
                     Err(error)
                 }
             };
-            operation.buffer.truncate(transferred as usize);
+
+            // SAFETY: only a successful, complete read initialized the requested
+            // prefix of this empty Vec. Failed reads leave its length at zero.
+            if result.is_ok() {
+                unsafe { operation.buffer.set_len(transferred as usize) };
+            }
 
             let mut state = shared.state.lock().unwrap();
             state.active_files = state.active_files.saturating_sub(1);
@@ -768,7 +818,6 @@ fn small_completion_worker(shared: Arc<SmallShared>) {
                         }
                     }
                     Err(error) => {
-                        operation.buffer.resize(operation.reserved, 0);
                         if let Some(entry) = state.entries.get_mut(&operation.index) {
                             entry.retry_buffer = Some((operation.buffer, operation.reserved));
                             entry.status = SmallFileStatus::Failed {
@@ -869,10 +918,19 @@ impl SmallFilePool {
         })
     }
 
+    #[cfg(test)]
     fn wait_take(&self, task: SmallFileTask) -> io::Result<CachedSmallFile> {
-        let queue_class = small_buffer_class(task.len)
-            .map(|(class, _)| class)
+        self.wait_take_with(task, || {})
+    }
+
+    fn wait_take_with(
+        &self,
+        task: SmallFileTask,
+        on_full: impl FnOnce(),
+    ) -> io::Result<CachedSmallFile> {
+        let (queue_class, capacity) = small_buffer_class(task.len)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "file is not small"))?;
+        let mut on_full = Some(on_full);
         self.enqueue(task.clone(), true);
         let mut state = self.shared.state.lock().unwrap();
         loop {
@@ -888,6 +946,10 @@ impl SmallFilePool {
                 state = self.shared.state.lock().unwrap();
                 continue;
             };
+            // Earlier output blocks may still own the bytes this demand needs.
+            // Let a prefilling consumer drain them before waiting for space.
+            let needs_buffer =
+                matches!(entry.status, SmallFileStatus::Pending) && entry.retry_buffer.is_none();
             match &entry.status {
                 SmallFileStatus::Ready { .. } => {
                     let status = std::mem::replace(&mut entry.status, SmallFileStatus::Borrowed);
@@ -929,6 +991,16 @@ impl SmallFilePool {
                     }
                 }
                 _ => {
+                    if needs_buffer
+                        && capacity > self.shared.inflight_byte_limit - state.reserved_bytes
+                        && let Some(notify) = on_full.take()
+                    {
+                        // Recheck the entry after notifying without either lock held.
+                        drop(state);
+                        notify();
+                        state = self.shared.state.lock().unwrap();
+                        continue;
+                    }
                     state = self
                         .shared
                         .changed
@@ -953,11 +1025,7 @@ impl SmallFilePool {
     }
 
     fn release(&self, index: u64, cached: CachedSmallFile) {
-        let mut state = self.shared.state.lock().unwrap();
-        state.entries.remove(&index);
-        state.reserved_bytes = state.reserved_bytes.saturating_sub(cached.reserved);
-        state.return_buffer(cached.data, cached.reserved);
-        self.shared.changed.notify_all();
+        self.shared.release(index, cached);
     }
 
     fn shutdown(&mut self) {
@@ -1007,4 +1075,3 @@ impl Drop for SmallFilePool {
         self.shutdown()
     }
 }
-

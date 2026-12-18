@@ -157,6 +157,14 @@ Public Class RustFastReaderProvider
         Public Shared ReadOnly lfr_get_file_hashes As lfr_get_file_hashesFn = OxideLibrary.Bind(Of lfr_get_file_hashesFn)(NameOf(lfr_get_file_hashes))
 
         <UnmanagedFunctionPointer(CallingConvention.Winapi)>
+        Public Delegate Function lfr_take_file_hashesFn(context As IntPtr,
+                                                   index As Long,
+                                                   <Out> buffer As Byte(),
+                                                   capacity As UInteger,
+                                                   ByRef written As UInteger) As Integer
+        Public Shared ReadOnly lfr_take_file_hashes As lfr_take_file_hashesFn = OxideLibrary.Bind(Of lfr_take_file_hashesFn)(NameOf(lfr_take_file_hashes))
+
+        <UnmanagedFunctionPointer(CallingConvention.Winapi)>
         Public Delegate Function lfr_last_errorFn(context As IntPtr,
                                               <Out> buffer As Byte(),
                                               capacity As UInteger,
@@ -199,7 +207,7 @@ Public Class RustFastReaderProvider
     Private Const SmallMaximumThreshold As Long = 4L * 1024L * 1024L
     Private Const SmallMaximumInflightBytes As Long = 512L * 1024L * 1024L
     Private Const NativeWaitSliceMs As UInteger = 50UI
-    Private Const BufferWaitSliceMs As UInteger = 1000UI
+    Private Const BufferWaitSliceMs As UInteger = 100UI
     Private Const RefillNoChangeMs As UInteger = 10000UI
     Private Const StallWarningIntervalMs As Long = 5000L
     Private Const DefaultReadStallTimeoutMs As UInteger = 30000UI
@@ -273,8 +281,7 @@ Public Class RustFastReaderProvider
 
     Public ReadOnly Property BufferCapacityBytes As Long Implements IFastReaderConsumer.BufferCapacityBytes
         Get
-            If Not HasContext() Then Return _requestedCapacityBytes
-            Return CLng(NativeMethods.lfr_buffer_capacity(Context))
+            Return _requestedCapacityBytes
         End Get
     End Property
 
@@ -575,10 +582,12 @@ Public Class RustFastReaderProvider
         End While
     End Function
 
+    Private Shared ReadOnly StatsSize As UInteger = CUInt(Marshal.SizeOf(GetType(PerformanceStats)))
+
     Public Function GetPerformanceStats() As PerformanceStats Implements IFastReaderConsumer.GetPerformanceStats
         EnsureStarted()
         Dim result As New PerformanceStats With {
-            .StructSize = CUInt(Marshal.SizeOf(GetType(PerformanceStats)))
+            .StructSize = StatsSize
         }
         CheckResult(NativeMethods.lfr_get_stats(Context, result), "get performance stats")
         Return result
@@ -601,24 +610,30 @@ Public Class RustFastReaderProvider
             End Using
             Return
         End If
-        Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(RustFastReaderProvider))
-            Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
-                Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
-                    Using eventTypeScope As IDisposable = LogContext.PushProperty("EventType", "SlotRelease")
-                        Log.Information("Fast reader output slot release started. Token={Token} FileIndex={FileIndex} FileOffset={FileOffset} Length={Length} Flags={Flags} BufferedBytes={BufferedBytes} OccupiedSlots={OccupiedSlots} RemainingBytes={RemainingBytes}.",
-                                        slot.Token,
-                                        slot.FileIndex,
-                                        slot.FileOffset,
-                                        slot.Length,
-                                        slot.Flags,
-                                        BufferedBytes,
-                                        OccupiedSlotCount,
-                                        Interlocked.Read(_remainingBytes))
+
+        ' Avoid creating log scopes or querying the DLL when information logging is off.
+        Dim traceRelease = Serilog.Log.IsEnabled(Serilog.Events.LogEventLevel.Information)
+        If traceRelease Then
+            Dim blockStats = GetPerformanceStats()
+            Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(RustFastReaderProvider))
+                Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
+                    Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
+                        Using eventTypeScope As IDisposable = LogContext.PushProperty("EventType", "SlotRelease")
+                            Log.Information("Fast reader output slot release started. Token={Token} FileIndex={FileIndex} FileOffset={FileOffset} Length={Length} Flags={Flags} BufferedBytes={BufferedBytes} OccupiedSlots={OccupiedSlots} RemainingBytes={RemainingBytes}.",
+                                            slot.Token,
+                                            slot.FileIndex,
+                                            slot.FileOffset,
+                                            slot.Length,
+                                            slot.Flags,
+                                            blockStats.BufferedBytes,
+                                            blockStats.OccupiedSlots,
+                                            Interlocked.Read(_remainingBytes))
+                        End Using
                     End Using
                 End Using
             End Using
-        End Using
-        Dim releaseTimer = Stopwatch.StartNew()
+        End If
+        Dim releaseStarted = Stopwatch.GetTimestamp()
         Try
             CheckResult(NativeMethods.lfr_release_slot(Context, slot.Token), "release slot")
         Catch ex As Exception
@@ -632,7 +647,7 @@ Public Class RustFastReaderProvider
                                       slot.FileOffset,
                                       slot.Length,
                                       slot.Flags,
-                                      releaseTimer.Elapsed.TotalMilliseconds,
+                                      (Stopwatch.GetTimestamp() - releaseStarted) * 1000.0 / Stopwatch.Frequency,
                                       BufferedBytes,
                                       OccupiedSlotCount,
                                       Interlocked.Read(_remainingBytes))
@@ -642,27 +657,29 @@ Public Class RustFastReaderProvider
             End Using
             Throw
         End Try
-        releaseTimer.Stop()
         Dim remainingAfter = Interlocked.Read(_remainingBytes)
         If slot.Length > 0 Then remainingAfter = Interlocked.Add(_remainingBytes, -CLng(slot.Length))
-        Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(RustFastReaderProvider))
-            Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
-                Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
-                    Using eventTypeScope As IDisposable = LogContext.PushProperty("EventType", "SlotRelease")
-                        Log.Information("Fast reader output slot released. Token={Token} FileIndex={FileIndex} FileOffset={FileOffset} Length={Length} Flags={Flags} ReleaseElapsedMilliseconds={ReleaseElapsedMilliseconds} BufferedBytes={BufferedBytes} OccupiedSlots={OccupiedSlots} RemainingBytes={RemainingBytes}.",
-                                        slot.Token,
-                                        slot.FileIndex,
-                                        slot.FileOffset,
-                                        slot.Length,
-                                        slot.Flags,
-                                        releaseTimer.Elapsed.TotalMilliseconds,
-                                        BufferedBytes,
-                                        OccupiedSlotCount,
-                                        remainingAfter)
+        If traceRelease Then
+            Dim blockStats = GetPerformanceStats()
+            Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(RustFastReaderProvider))
+                Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
+                    Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
+                        Using eventTypeScope As IDisposable = LogContext.PushProperty("EventType", "SlotRelease")
+                            Log.Information("Fast reader output slot released. Token={Token} FileIndex={FileIndex} FileOffset={FileOffset} Length={Length} Flags={Flags} ReleaseElapsedMilliseconds={ReleaseElapsedMilliseconds} BufferedBytes={BufferedBytes} OccupiedSlots={OccupiedSlots} RemainingBytes={RemainingBytes}.",
+                                            slot.Token,
+                                            slot.FileIndex,
+                                            slot.FileOffset,
+                                            slot.Length,
+                                            slot.Flags,
+                                            (Stopwatch.GetTimestamp() - releaseStarted) * 1000.0 / Stopwatch.Frequency,
+                                            blockStats.BufferedBytes,
+                                            blockStats.OccupiedSlots,
+                                            remainingAfter)
+                        End Using
                     End Using
                 End Using
             End Using
-        End Using
+        End If
     End Sub
 
     Public Sub Drain(fileIndex As Long, bytesToDrain As Long, Optional ct As CancellationToken = Nothing)
@@ -698,6 +715,15 @@ Public Class RustFastReaderProvider
     Public Function HashFiles(fileIndices As IEnumerable(Of Long),
                               Optional timeoutMs As Integer = Timeout.Infinite,
                               Optional hashStarted As Action(Of Long) = Nothing) As Dictionary(Of Long, Dictionary(Of String, String))
+        Dim results As New Dictionary(Of Long, Dictionary(Of String, String))()
+        ScanHashes(fileIndices.Distinct(), Sub(index, hashes) results(index) = hashes, timeoutMs, hashStarted)
+        Return results
+    End Function
+
+    Friend Sub ScanHashes(fileIndices As IEnumerable(Of Long),
+                          hashCompleted As Action(Of Long, Dictionary(Of String, String)),
+                          Optional timeoutMs As Integer = Timeout.Infinite,
+                          Optional hashStarted As Action(Of Long) = Nothing)
         EnsureStarted()
         If _streamStarted Then Throw New InvalidOperationException("Hash scan must finish before the ordered native stream starts")
         If timeoutMs = 0 Then Throw New TimeoutException("Native hash timeout")
@@ -712,12 +738,14 @@ Public Class RustFastReaderProvider
             End Using
         End Using
 
-        Dim results As New Dictionary(Of Long, Dictionary(Of String, String))()
-        For Each fileIndex In fileIndices.Distinct()
+        ' Let the caller retain only the digests it needs for each file.
+        Dim completed As Integer = 0
+        For Each fileIndex In fileIndices
             If fileIndex < 0 OrElse fileIndex >= _writeList.Count Then Throw New ArgumentOutOfRangeException(NameOf(fileIndices))
             Dim fr = _writeList(CInt(fileIndex))
             If fr Is Nothing OrElse fr.File Is Nothing Then
-                results(fileIndex) = EmptyHashes()
+                hashCompleted(fileIndex, EmptyHashes())
+                completed += 1
                 Continue For
             End If
             If hashStarted IsNot Nothing Then hashStarted(fileIndex)
@@ -737,7 +765,8 @@ Public Class RustFastReaderProvider
                                         Return NativeMethods.lfr_hash_file(Context, fileIndex, buffer, capacity, written)
                                     End Function,
                                     $"hash file {fileIndex}")
-            results(fileIndex) = hashes
+            hashCompleted(fileIndex, hashes)
+            completed += 1
             Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(RustFastReaderProvider))
                 Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
                     Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
@@ -754,13 +783,12 @@ Public Class RustFastReaderProvider
             Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
                 Using sessionScope As IDisposable = LogContext.PushProperty("SessionId", _logSessionId)
                     Using eventTypeScope As IDisposable = LogContext.PushProperty("EventType", "Hash")
-                        Log.Information("Fast reader hash scan completed. FileCount={FileCount}.", results.Count)
+                        Log.Information("Fast reader hash scan completed. FileCount={FileCount}.", completed)
                     End Using
                 End Using
             End Using
         End Using
-        Return results
-    End Function
+    End Sub
 
     Public Function WaitFileDone(fileIndex As Long, Optional timeoutMs As Integer = 30000) As Dictionary(Of String, String)
         Dim timer = Stopwatch.StartNew()
@@ -816,7 +844,7 @@ Public Class RustFastReaderProvider
         Return EmptyHashes()
     End Function
 
-    Public Function GetCompletedFileHashes(fileIndex As Long) As Dictionary(Of String, String) Implements IFastReaderConsumer.GetCompletedFileHashes
+    Public Function TakeCompletedFileHashes(fileIndex As Long) As Dictionary(Of String, String) Implements IFastReaderConsumer.TakeCompletedFileHashes
         EnsureStarted()
         Using sourceContextScope As IDisposable = LogContext.PushProperty("SourceContext", NameOf(RustFastReaderProvider))
             Using categoryScope As IDisposable = LogContext.PushProperty("Category", "FastReader")
@@ -829,7 +857,7 @@ Public Class RustFastReaderProvider
         End Using
         Dim text As String = Nothing
         Dim result = TryGetText(Function(buffer As Byte(), capacity As UInteger, ByRef written As UInteger) As Integer
-                                    Return NativeMethods.lfr_get_file_hashes(Context, fileIndex, buffer, capacity, written)
+                                    Return NativeMethods.lfr_take_file_hashes(Context, fileIndex, buffer, capacity, written)
                                 End Function,
                                     text)
         If result = ResultTimeout Then

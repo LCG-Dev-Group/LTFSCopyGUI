@@ -59,19 +59,6 @@ fn native_wait_timeout<'a>(
     }
 }
 
-fn native_hash_options(mask: u32) -> FxHashMap<String, bool> {
-    let mut enabled = FxHashMap::default();
-    enabled.insert("SHA1".to_string(), mask & LFR_HASH_SHA1 != 0);
-    enabled.insert("SHA256".to_string(), mask & LFR_HASH_SHA256 != 0);
-    enabled.insert("SHA512".to_string(), mask & LFR_HASH_SHA512 != 0);
-    enabled.insert("MD5".to_string(), mask & LFR_HASH_MD5 != 0);
-    enabled.insert("CRC32".to_string(), mask & LFR_HASH_CRC32 != 0);
-    enabled.insert("BLAKE3".to_string(), mask & LFR_HASH_BLAKE3 != 0);
-    enabled.insert("XxHash3".to_string(), mask & LFR_HASH_XXH3 != 0);
-    enabled.insert("XxHash128".to_string(), mask & LFR_HASH_XXH128 != 0);
-    enabled
-}
-
 fn native_set_error(shared: &NativeShared, error: impl ToString) {
     let error = error.to_string();
     debug_log!("event=native-error\tmessage={error:?}");
@@ -108,13 +95,13 @@ fn native_worker_progress(shared: &NativeShared, file_index: Option<u64>, stage:
 fn native_worker_watchdog(shared: Arc<NativeShared>, policy: ReaderIoPolicy, worker_thread: usize) {
     loop {
         thread::sleep(Duration::from_millis(CANCEL_POLL_MS as u64));
-        let (done, cancelled, has_error, ring_full) = {
+        let (done, cancelled, has_error, waiting_for_space) = {
             let state = native_lock(&shared);
             (
                 state.done,
                 state.cancelled,
                 !state.error.is_empty(),
-                state.occupied_slots == state.slots.len(),
+                state.waiting_for_space,
             )
         };
         if done || has_error {
@@ -127,7 +114,7 @@ fn native_worker_watchdog(shared: Arc<NativeShared>, policy: ReaderIoPolicy, wor
             }
             return;
         }
-        if ring_full {
+        if waiting_for_space {
             continue;
         }
 
@@ -197,52 +184,52 @@ fn native_worker_watchdog(shared: Arc<NativeShared>, policy: ReaderIoPolicy, wor
     }
 }
 
-fn native_publish(
+fn native_output_space(
     shared: &NativeShared,
-    file_index: u64,
-    file_offset: u64,
-    data: &[u8],
-    flags: u32,
-) -> io::Result<()> {
+    length: usize,
+    large: bool,
+) -> io::Result<std::sync::MutexGuard<'_, NativeState>> {
     let mut state = native_lock(shared);
+    #[cfg(all(debug_assertions, not(test)))]
+    let mut waited = false;
     loop {
+        state.waiting_for_space = false;
         if state.cancelled {
             return Err(cancelled_error());
         }
         if !state.error.is_empty() {
             return Err(io::Error::other(state.error.clone()));
         }
-        let slot_index = state.write_index as usize % state.slots.len();
-        if !state.slots[slot_index].full {
-            if data.len() > state.slots[slot_index].buffer.len() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "native slot is too small",
-                ));
+
+        // Only the newest descriptor may have an unpublished suffix. Admit
+        // it as soon as the first tape block fits, even for oversized files.
+        if state.pending_bytes == 0
+            && state.ready[state.tail].is_none()
+            && length.min(state.slot_size) as u64 <= state.capacity_bytes - state.buffered_bytes
+            && (!large || state.free_count != 0)
+        {
+            #[cfg(all(debug_assertions, not(test)))]
+            if waited {
+                debug_log!("event=publish-buffer-resumed\tbytes={length}");
             }
-            let token = state.write_index + 1;
-            let slot = &mut state.slots[slot_index];
-            if !data.is_empty() {
-                slot.buffer[..data.len()].copy_from_slice(data);
-            }
-            slot.token = token;
-            slot.file_index = file_index;
-            slot.file_offset = file_offset;
-            slot.length = data.len() as u32;
-            slot.flags = flags;
-            slot.full = true;
-            state.write_index += 1;
-            state.buffered_bytes += data.len() as u64;
-            state.occupied_slots += 1;
-            if !data.is_empty() {
-                shared
-                    .telemetry
-                    .bytes_published
-                    .fetch_add(data.len() as u64, Ordering::Relaxed);
-            }
+            return Ok(state);
+        }
+
+        #[cfg(all(debug_assertions, not(test)))]
+        if !waited {
+            debug_log!(
+                "event=publish-buffer-full\tbuffered_bytes={}\toccupied_slots={}",
+                state.buffered_bytes,
+                state.occupied_slots
+            );
+            waited = true;
+        }
+
+        // A consumer waiting for a byte watermark must drain partial blocks
+        // when the next block cannot fit, even below that watermark.
+        state.waiting_for_space = true;
+        if state.readers_waiting != 0 {
             shared.changed.notify_all();
-            native_worker_progress(shared, Some(file_index), "publish");
-            return Ok(());
         }
         let wait_started = Instant::now();
         state = native_wait(shared, state, "publish wait");
@@ -253,90 +240,76 @@ fn native_publish(
     }
 }
 
-fn native_publish_batch(
-    shared: &NativeShared,
-    file_index: u64,
-    file_offset: u64,
-    data: &[u8],
-    slot_size: usize,
-) -> io::Result<()> {
-    let mut consumed = 0usize;
-    #[cfg(all(debug_assertions, not(test)))]
-    let mut waited_for_capacity = false;
-    while consumed < data.len() {
-        let mut state = native_lock(shared);
-        while state.occupied_slots == state.slots.len() {
-            if state.cancelled {
-                return Err(cancelled_error());
-            }
-            if !state.error.is_empty() {
-                return Err(io::Error::other(state.error.clone()));
-            }
-            #[cfg(all(debug_assertions, not(test)))]
-            if !waited_for_capacity {
-                debug_log!(
-                    "event=publish-buffer-full\tfile={}\toffset={}\tbuffered_bytes={}\toccupied_slots={}",
-                    file_index,
-                    file_offset + consumed as u64,
-                    state.buffered_bytes,
-                    state.occupied_slots
-                );
-                waited_for_capacity = true;
-            }
-            let wait_started = Instant::now();
-            state = native_wait(shared, state, "batch publish wait");
-            shared.telemetry.publish_wait_ns.fetch_add(
-                wait_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
-                Ordering::Relaxed,
-            );
-        }
-        if state.cancelled {
-            return Err(cancelled_error());
-        }
-        if !state.error.is_empty() {
-            return Err(io::Error::other(state.error.clone()));
-        }
+fn native_fill_window(shared: &NativeShared, state: &mut NativeState) {
+    // Never split a tape block merely to reach the byte watermark.
+    let space = (state.capacity_bytes - state.buffered_bytes) as usize;
+    let length = if state.pending_bytes <= space {
+        state.pending_bytes
+    } else {
+        space - space % state.slot_size
+    };
 
-        let remaining_slots = data[consumed..].len().div_ceil(slot_size);
-        let batch_slots = remaining_slots.min(state.slots.len() - state.occupied_slots);
-        let first_write_index = state.write_index;
-        let mut batch_bytes = 0usize;
-        for batch_index in 0..batch_slots {
-            let start = consumed + batch_bytes;
-            let end = (start + slot_size).min(data.len());
-            let slice = &data[start..end];
-            let slot_index = (first_write_index as usize + batch_index) % state.slots.len();
-            let token = first_write_index + batch_index as u64 + 1;
-            let slot = &mut state.slots[slot_index];
-            debug_assert!(!slot.full);
-            slot.buffer[..slice.len()].copy_from_slice(slice);
-            slot.token = token;
-            slot.file_index = file_index;
-            slot.file_offset = file_offset + start as u64;
-            slot.length = slice.len() as u32;
-            slot.flags = 0;
-            slot.full = true;
-            batch_bytes += slice.len();
-        }
-        state.write_index += batch_slots as u64;
-        state.buffered_bytes += batch_bytes as u64;
-        state.occupied_slots += batch_slots;
+    // EOF carries no bytes. Each newly visible byte is counted exactly once.
+    if length != 0 {
+        state.pending_bytes -= length;
+        state.buffered_bytes += length as u64;
+        state.occupied_slots += length.div_ceil(state.slot_size);
         shared
             .telemetry
             .bytes_published
-            .fetch_add(batch_bytes as u64, Ordering::Relaxed);
-        consumed += batch_bytes;
-        shared.changed.notify_all();
-        native_worker_progress(shared, Some(file_index), "publish batch");
+            .fetch_add(length as u64, Ordering::Relaxed);
     }
-    #[cfg(all(debug_assertions, not(test)))]
-    if waited_for_capacity {
-        debug_log!(
-            "event=publish-buffer-resumed\tfile={}\toffset={}\tbytes={}",
+}
+
+fn native_publish(shared: &NativeShared, state: &mut NativeState, slot: NativeSlot) {
+    let file_index = slot.file_index;
+    debug_assert!(state.ready[state.tail].is_none() && state.pending_bytes == 0);
+    state.pending_bytes = slot.data().len();
+    state.ready[state.tail] = Some(slot);
+    state.tail = (state.tail + 1) % state.ready.len();
+    native_fill_window(shared, state);
+    if state.readers_waiting != 0 {
+        shared.changed.notify_all();
+    }
+    native_worker_progress(shared, Some(file_index), "publish");
+}
+
+fn native_publish_large(
+    shared: &NativeShared,
+    file_index: u64,
+    file_offset: u64,
+    input: &mut AlignedBuffer,
+    length: usize,
+    output_size: usize,
+) -> io::Result<()> {
+    for start in (0..length).step_by(output_size) {
+        // Swap a completed read for an idle buffer. The pending OVERLAPPED
+        // requests and all previously published data remain untouched.
+        let size = (length - start).min(output_size);
+        let mut state = native_output_space(shared, size, true)?;
+        state.free_count -= 1;
+        let index = state.free_count;
+        let mut buffer = state.free[index].take().unwrap();
+        if length <= output_size && buffer.layout == input.layout {
+            std::mem::swap(&mut buffer, input);
+        } else {
+            // Short allocations, unusual device alignment or non-divisible
+            // ring sizes keep the original read buffer and copy outside the lock.
+            drop(state);
+            buffer.copy_from(&input.as_slice(length)[start..start + size]);
+            state = native_output_space(shared, size, false)?;
+        }
+
+        // The consumer splits this one allocation into tape blocks on demand.
+        let slot = NativeSlot {
+            payload: NativePayload::Large {
+                buffer,
+                length: size,
+            },
             file_index,
-            file_offset,
-            data.len()
-        );
+            file_offset: file_offset + start as u64,
+        };
+        native_publish(shared, &mut state, slot);
     }
     Ok(())
 }
@@ -348,15 +321,23 @@ fn native_run_worker(
     files: Vec<NativeFileTask>,
 ) {
     debug_log!(
-        "event=worker-start\tfiles={}\tcapacity_bytes={}\tslot_size={}\tread_chunk_size={}\tqueue_depth={}",
+        "event=worker-start\tfiles={}\tcapacity_bytes={}\toutput_size={}\tread_chunk_size={}\tqueue_depth={}",
         files.len(),
         config.capacity_bytes,
-        config.slot_size,
+        config.output_size,
         config.read_chunk_size,
         config.queue_depth
     );
     native_worker_progress(&shared, None, "detect target drive media");
     let is_hdd = files_include_hdd(&files);
+    let read_sizes = ReadSizes {
+        requested: config.read_chunk_size,
+        preferred: if config.output_size >= MIN_DIRECT_BUFFER_ALIGNMENT {
+            config.output_size
+        } else {
+            config.read_chunk_size
+        },
+    };
     let scheduling = file_read_scheduling(
         config.small_open_concurrency,
         config.small_active_files,
@@ -370,7 +351,6 @@ fn native_run_worker(
         scheduling.cross_file_prefetch
     );
     native_worker_progress(&shared, None, "create small-file pool");
-    let enabled = native_hash_options(config.hash_mask);
     let mut small_pool = match SmallFilePool::new(
         scheduling.small_open_concurrency,
         scheduling.small_active_files,
@@ -387,18 +367,16 @@ fn native_run_worker(
         }
     };
 
+    native_lock(&shared).small_pool = Arc::downgrade(&small_pool.shared);
+    // Keep a bounded look-ahead independent of the total file count. HDDs
+    // continue to enqueue only the file currently requested by the writer.
+    const SMALL_PREFETCH_FILES: usize = 2048;
+    let mut upcoming = files
+        .iter()
+        .filter(|file| file.len <= config.small_threshold);
     if scheduling.cross_file_prefetch {
-        for file in &files {
-            if file.len <= config.small_threshold {
-                small_pool.enqueue(
-                    SmallFileTask {
-                        index: file.index,
-                        len: file.len,
-                        path: file.path.clone(),
-                    },
-                    false,
-                );
-            }
+        for file in upcoming.by_ref().take(SMALL_PREFETCH_FILES) {
+            small_pool.enqueue(SmallFileTask::from(file), false);
         }
     }
 
@@ -436,7 +414,7 @@ fn native_run_worker(
                         &file.path,
                         file.len,
                         ReaderPreparationPlan {
-                            chunk_size: config.read_chunk_size,
+                            chunk_size: read_sizes,
                             queue_depth: config.queue_depth,
                             prime_depth: config.queue_depth,
                             cancel_event,
@@ -473,7 +451,7 @@ fn native_run_worker(
                         &next.path,
                         next.len,
                         ReaderPreparationPlan {
-                            chunk_size: config.read_chunk_size,
+                            chunk_size: read_sizes,
                             queue_depth: config.queue_depth,
                             prime_depth: config.next_file_prime_depth,
                             cancel_event,
@@ -484,25 +462,35 @@ fn native_run_worker(
                 ));
             }
 
-            let mut hashes = HashSet::new(&enabled)?;
+            let mut hashes = FileHashes::new(config.hash_mask);
             if file.len <= config.small_threshold {
                 native_worker_progress(&shared, Some(file.index), "wait for small file");
-                let task = SmallFileTask {
-                    index: file.index,
-                    len: file.len,
-                    path: file.path.clone(),
-                };
-                let cached = small_pool.wait_take(task).map_err(|error| {
-                    io::Error::new(
-                        error.kind(),
-                        format!(
-                            "small-file read failed: file={} path={}: {error}",
-                            file.index, file.path
-                        ),
-                    )
-                })?;
+                // Wake the consumer if earlier files still own the pool budget.
+                let cached = small_pool
+                    .wait_take_with(SmallFileTask::from(file), || {
+                        native_lock(&shared).waiting_for_space = true;
+                        shared.changed.notify_all();
+                    })
+                    .map_err(|error| {
+                        io::Error::new(
+                            error.kind(),
+                            format!(
+                                "small-file read failed: file={} path={}: {error}",
+                                file.index, file.path
+                            ),
+                        )
+                    })?;
+
+                // Advance exactly once per ordered small file, including empty files.
+                if scheduling.cross_file_prefetch
+                    && let Some(next) = upcoming.next()
+                {
+                    small_pool.enqueue(SmallFileTask::from(next), false);
+                }
+
+                // Hash the original allocation before transferring ownership.
                 let hash_started = Instant::now();
-                hashes.update(&cached.data)?;
+                hashes.update(&cached.data);
                 shared.telemetry.hash_ns.fetch_add(
                     hash_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
                     Ordering::Relaxed,
@@ -511,15 +499,26 @@ fn native_run_worker(
                     .telemetry
                     .bytes_read
                     .fetch_add(cached.data.len() as u64, Ordering::Relaxed);
-                native_publish_batch(&shared, file.index, 0, &cached.data, config.slot_size)?;
-                small_pool.release(file.index, cached);
+
+                // Empty files need only the common EOF below.
+                if cached.data.is_empty() {
+                    small_pool.release(file.index, cached);
+                } else {
+                    let mut state = native_output_space(&shared, cached.data.len(), false)?;
+                    let slot = NativeSlot {
+                        payload: NativePayload::Small(cached),
+                        file_index: file.index,
+                        file_offset: 0,
+                    };
+                    native_publish(&shared, &mut state, slot);
+                }
             } else {
                 native_worker_progress(&shared, Some(file.index), "read large file");
                 read_file_overlapped_with_depth(
                     &file.path,
                     file.len,
                     OverlappedReadPlan {
-                        chunk_size: config.read_chunk_size,
+                        chunk_size: read_sizes,
                         queue_depth: config.queue_depth,
                         cancel_event,
                         io_policy: config.io_policy,
@@ -530,18 +529,28 @@ fn native_run_worker(
                     || {
                         prepared_large.take();
                     },
-                    |offset, slice| {
+                    |offset, buffer, length| {
+                        // Hash only the logical bytes, excluding direct-I/O padding.
                         shared
                             .telemetry
                             .bytes_read
-                            .fetch_add(slice.len() as u64, Ordering::Relaxed);
+                            .fetch_add(length as u64, Ordering::Relaxed);
                         let hash_started = Instant::now();
-                        hashes.update(slice)?;
+                        hashes.update(buffer.as_slice(length));
                         shared.telemetry.hash_ns.fetch_add(
                             hash_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
                             Ordering::Relaxed,
                         );
-                        native_publish_batch(&shared, file.index, offset, slice, config.slot_size)
+
+                        // Ownership can change only after hashing completes.
+                        native_publish_large(
+                            &shared,
+                            file.index,
+                            offset,
+                            buffer,
+                            length,
+                            config.output_size,
+                        )
                     },
                 )
                 .map_err(|error| {
@@ -555,13 +564,18 @@ fn native_run_worker(
                 })?;
             }
             native_worker_progress(&shared, Some(file.index), "finish hashes");
-            let result = hashes.finish()?;
+            let result = hashes.finish();
             {
-                let mut state = native_lock(&shared);
+                // Publish the completed hash and the metadata-only EOF together.
+                let mut state = native_output_space(&shared, 0, false)?;
                 state.results.insert(file.index, result);
-                shared.changed.notify_all();
+                let eof = NativeSlot {
+                    payload: NativePayload::Eof,
+                    file_index: file.index,
+                    file_offset: file.len,
+                };
+                native_publish(&shared, &mut state, eof);
             }
-            native_publish(&shared, file.index, file.len, &[], FLAG_EOF)?;
             debug_log!(
                 "event=file-complete\tfile={}\tlength={}\telapsed_ms={}\tpath={:?}",
                 file.index,
@@ -682,19 +696,52 @@ pub unsafe extern "system" fn lfr_create(
         debug_log!("event=create-rejected\treason=invalid-config");
         return LFR_INVALID;
     }
+
+    // Keep the configured byte capacity exact. Whole read buffers allow
+    // ownership exchange, otherwise retain the original block-sized pool.
     let slot_size = config.slot_size as usize;
-    let slot_count = (config.capacity_bytes / config.slot_size as u64) as usize;
-    let slots = (0..slot_count)
-        .map(|_| NativeSlot {
-            buffer: vec![0u8; slot_size].into_boxed_slice(),
-            token: 0,
-            file_index: 0,
-            file_offset: 0,
-            length: 0,
-            flags: 0,
-            full: false,
-        })
+    let capacity = config.capacity_bytes as usize;
+    let requested = config.read_chunk_size as usize;
+    let (mut divisor, mut rest) = (requested, capacity % requested);
+    while rest != 0 {
+        (divisor, rest) = (rest, divisor % rest);
+    }
+
+    // Both sizes contain whole tape blocks. Avoid shrinking a normal request
+    // below 64 KiB. The actual transfer alignment is checked per file.
+    let chunk_size = if divisor >= MIN_DIRECT_BUFFER_ALIGNMENT {
+        divisor
+    } else {
+        requested
+    };
+    let output_size = if capacity.is_multiple_of(chunk_size) {
+        chunk_size
+    } else {
+        slot_size
+    };
+    let buffer_count = capacity / output_size;
+    let alignment = if output_size == chunk_size {
+        MIN_DIRECT_BUFFER_ALIGNMENT
+    } else {
+        1
+    };
+
+    // Allocate one fixed pool. Released buffers return to the top of the stack.
+    let free = (0..buffer_count)
+        .map(|_| AlignedBuffer::new(output_size, alignment).map(Some))
+        .collect::<io::Result<Box<[_]>>>();
+    let Ok(free) = free else {
+        return LFR_ERROR;
+    };
+    // Reserve room for short blocks and their EOFs once. The small pool's
+    // own byte budget bounds the number of simultaneously borrowed files.
+    let small_bytes = config.capacity_bytes.min(config.small_inflight_bytes) as usize;
+    let small_count = small_bytes / SMALL_BUFFER_CLASSES[0];
+    let descriptor_count = 2 * buffer_count.max(small_count);
+    let ready = std::iter::repeat_with(|| None)
+        .take(descriptor_count)
         .collect();
+
     let cancel_event = unsafe { CreateEventW(null(), 1, 0, null()) };
     if cancel_event.is_null() {
         debug_log!(
@@ -706,13 +753,27 @@ pub unsafe extern "system" fn lfr_create(
     let context = Box::new(LfrContext {
         shared: Arc::new(NativeShared {
             state: Mutex::new(NativeState {
-                slots,
-                files: FxHashMap::default(),
-                file_order: Vec::new(),
-                write_index: 0,
-                read_index: 0,
+                ready,
+                head: 0,
+                head_offset: 0,
+                tail: 0,
+                free,
+                free_count: buffer_count,
+                token: 1,
+                small_pool: std::sync::Weak::new(),
+
+                // EOF markers occupy descriptors but consume no byte budget.
+                slot_size,
+                capacity_bytes: config.capacity_bytes,
+                waiting_for_space: false,
+                readers_waiting: 0,
+                pending_bytes: 0,
                 buffered_bytes: 0,
                 occupied_slots: 0,
+
+                // File selection and worker status.
+                files: FxHashMap::default(),
+                file_order: Vec::new(),
                 selected_bytes: 0,
                 started: false,
                 done: false,
@@ -731,8 +792,8 @@ pub unsafe extern "system" fn lfr_create(
             }),
         }),
         config: NativeConfig {
-            slot_size,
-            read_chunk_size: config.read_chunk_size as usize,
+            output_size,
+            read_chunk_size: requested,
             queue_depth: config.queue_depth as usize,
             capacity_bytes: config.capacity_bytes,
             small_open_concurrency: config.small_open_concurrency as usize,
@@ -754,7 +815,7 @@ pub unsafe extern "system" fn lfr_create(
     });
     let context = Box::into_raw(context);
     unsafe { *output = context };
-    debug_log!("event=create-complete\tcontext={context:p}\tslots={slot_count}");
+    debug_log!("event=create-complete\tcontext={context:p}\tbuffers={buffer_count}");
     LFR_OK
 }
 
@@ -863,19 +924,7 @@ pub unsafe extern "system" fn lfr_start(context: *mut LfrContext) -> i32 {
         files.len()
     );
     let shared = Arc::clone(&context.shared);
-    let config = NativeConfig {
-        slot_size: context.config.slot_size,
-        read_chunk_size: context.config.read_chunk_size,
-        queue_depth: context.config.queue_depth,
-        capacity_bytes: context.config.capacity_bytes,
-        small_open_concurrency: context.config.small_open_concurrency,
-        small_active_files: context.config.small_active_files,
-        small_inflight_bytes: context.config.small_inflight_bytes,
-        small_threshold: context.config.small_threshold,
-        hash_mask: context.config.hash_mask,
-        next_file_prime_depth: context.config.next_file_prime_depth,
-        io_policy: context.config.io_policy,
-    };
+    let config = context.config;
     let cancel_event = context.cancel_event.0 as usize;
     let worker =
         thread::spawn(move || native_run_worker(shared, config, cancel_event as HANDLE, files));
@@ -942,7 +991,7 @@ pub unsafe extern "system" fn lfr_buffer_capacity(context: *mut LfrContext) -> u
 }
 
 #[unsafe(no_mangle)]
-/// Returns the number of occupied output slots.
+/// Returns the number of queued data blocks, excluding metadata-only EOFs.
 ///
 /// # Safety
 /// `context` must be a valid context pointer created by `lfr_create`.
@@ -1012,6 +1061,22 @@ pub unsafe extern "system" fn lfr_is_done(context: *mut LfrContext) -> i32 {
     }
 }
 
+// Register readers under the predicate lock to avoid missing a publication.
+// Errors, completion and cancellation always wake all waiters.
+fn native_wait_for_data<'a>(
+    shared: &NativeShared,
+    mut state: std::sync::MutexGuard<'a, NativeState>,
+    timeout: Option<Duration>,
+) -> std::sync::MutexGuard<'a, NativeState> {
+    state.readers_waiting += 1;
+    let mut next = match timeout {
+        Some(limit) => native_wait_timeout(shared, state, limit, "timed data wait").0,
+        None => native_wait(shared, state, "data wait"),
+    };
+    next.readers_waiting -= 1;
+    next
+}
+
 #[unsafe(no_mangle)]
 /// Waits until the requested amount of data is buffered or the timeout expires.
 ///
@@ -1035,7 +1100,9 @@ pub unsafe extern "system" fn lfr_wait_until_buffered(
         if !state.error.is_empty() {
             return LFR_ERROR;
         }
-        if state.buffered_bytes >= target || state.done || state.occupied_slots == state.slots.len()
+        if state.buffered_bytes >= target.min(state.capacity_bytes)
+            || state.done
+            || (state.waiting_for_space && state.ready[state.head].is_some())
         {
             return LFR_OK;
         }
@@ -1043,9 +1110,10 @@ pub unsafe extern "system" fn lfr_wait_until_buffered(
             return LFR_TIMEOUT;
         }
         if timeout_ms == u32::MAX {
-            state = native_wait(&context.shared, state, "buffer wait");
+            state = native_wait_for_data(&context.shared, state, None);
         } else {
-            let timeout = Duration::from_millis(timeout_ms as u64).saturating_sub(started.elapsed());
+            let timeout =
+                Duration::from_millis(timeout_ms as u64).saturating_sub(started.elapsed());
             if timeout.is_zero() {
                 return if context.shared.telemetry.bytes_read.load(Ordering::Acquire)
                     >= state.selected_bytes
@@ -1055,8 +1123,7 @@ pub unsafe extern "system" fn lfr_wait_until_buffered(
                     LFR_TIMEOUT
                 };
             }
-            let (next, _) = native_wait_timeout(&context.shared, state, timeout, "timed buffer wait");
-            state = next;
+            state = native_wait_for_data(&context.shared, state, Some(timeout));
         }
     }
 }
@@ -1066,6 +1133,7 @@ pub unsafe extern "system" fn lfr_wait_until_buffered(
 ///
 /// # Safety
 /// `context` must be valid and `output` must point to writable storage for an `LfrSlot`.
+/// Use a single consumer. Finish reading the returned pointer before releasing its token.
 pub unsafe extern "system" fn lfr_acquire_slot(
     context: *mut LfrContext,
     expected_file_index: i64,
@@ -1079,27 +1147,37 @@ pub unsafe extern "system" fn lfr_acquire_slot(
     if output.is_null() {
         return LFR_INVALID;
     }
-    let start = std::time::Instant::now();
+
+    let start = Instant::now();
     let mut state = native_lock(&context.shared);
     loop {
-        let slot_index = state.read_index as usize % state.slots.len();
-        let slot = &state.slots[slot_index];
-        if slot.full {
+        if let Some(slot) = &state.ready[state.head] {
             if expected_file_index >= 0 && slot.file_index != expected_file_index as u64 {
                 return LFR_ERROR;
             }
+
+            // The consumer retains the allocation until the matching release.
+            let remaining = &slot.data()[state.head_offset..];
+            let (data, flags) = if remaining.is_empty() {
+                (null(), FLAG_EOF)
+            } else {
+                (remaining.as_ptr(), 0)
+            };
+
+            // Expose one tape block from the current allocation.
             unsafe {
                 *output = LfrSlot {
-                    token: slot.token,
+                    token: state.token,
                     file_index: slot.file_index as i64,
-                    file_offset: slot.file_offset,
-                    data: slot.buffer.as_ptr(),
-                    length: slot.length,
-                    flags: slot.flags,
+                    file_offset: slot.file_offset + state.head_offset as u64,
+                    data,
+                    length: remaining.len().min(state.slot_size) as u32,
+                    flags,
                 };
             }
             return LFR_OK;
         }
+
         if state.cancelled {
             return LFR_CANCELLED;
         }
@@ -1112,24 +1190,13 @@ pub unsafe extern "system" fn lfr_acquire_slot(
         if timeout_ms == 0 {
             return LFR_TIMEOUT;
         }
-        if timeout_ms == u32::MAX {
-            state = native_wait(&context.shared, state, "slot acquisition wait");
-        } else {
-            let timeout = Duration::from_millis(timeout_ms as u64).saturating_sub(start.elapsed());
-            if timeout.is_zero() {
-                return LFR_TIMEOUT;
-            }
-            let (next, result) = native_wait_timeout(
-                &context.shared,
-                state,
-                timeout,
-                "timed slot acquisition wait",
-            );
-            state = next;
-            if result.timed_out() {
-                return LFR_TIMEOUT;
-            }
+        // Recheck the queue and terminal states before reporting a timeout.
+        let timeout = (timeout_ms != u32::MAX)
+            .then(|| Duration::from_millis(timeout_ms as u64).saturating_sub(start.elapsed()));
+        if timeout == Some(Duration::ZERO) {
+            return LFR_TIMEOUT;
         }
+        state = native_wait_for_data(&context.shared, state, timeout);
     }
 }
 
@@ -1144,20 +1211,60 @@ pub unsafe extern "system" fn lfr_release_slot(context: *mut LfrContext, token: 
         Err(code) => return code,
     };
     let mut state = native_lock(&context.shared);
-    let slot_index = state.read_index as usize % state.slots.len();
-    let slot = &state.slots[slot_index];
-    if !slot.full || slot.token != token {
+    if state.token != token {
         return LFR_INVALID;
     }
-    let length = slot.length as u64;
-    let slot = &mut state.slots[slot_index];
-    slot.full = false;
-    slot.length = 0;
-    slot.flags = 0;
-    state.read_index += 1;
-    state.buffered_bytes = state.buffered_bytes.saturating_sub(length);
-    state.occupied_slots = state.occupied_slots.saturating_sub(1);
-    context.shared.changed.notify_all();
+
+    // Validate the head before advancing the byte window.
+    let head = state.head;
+    let Some(slot) = &state.ready[head] else {
+        return LFR_INVALID;
+    };
+    let remaining = slot.data().len() - state.head_offset;
+    let consumed = remaining.min(state.slot_size);
+    state.token = state.token.wrapping_add(1).max(1);
+
+    // Refill from a partially published descriptor before waking the producer.
+    state.buffered_bytes -= consumed as u64;
+    state.occupied_slots -= usize::from(consumed != 0);
+    let refill = state.pending_bytes != 0;
+    if refill {
+        native_fill_window(&context.shared, &mut state);
+    }
+
+    // A pending suffix blocks the producer until it is fully visible.
+    if (state.waiting_for_space && state.pending_bytes == 0)
+        || (refill && state.readers_waiting != 0)
+    {
+        context.shared.changed.notify_all();
+    }
+    if consumed < remaining {
+        state.head_offset += consumed;
+        return LFR_OK;
+    }
+
+    // Recycle the owner only after the last block of this allocation.
+    let slot = state.ready[head].take().unwrap();
+    state.head_offset = 0;
+    state.head = (head + 1) % state.ready.len();
+    match slot.payload {
+        NativePayload::Large { buffer, .. } => {
+            let index = state.free_count;
+            debug_assert!(state.free[index].is_none());
+            state.free[index] = Some(buffer);
+            state.free_count += 1;
+        }
+
+        // Release the output lock before calling into the small-file pool.
+        NativePayload::Small(cached) => {
+            let pool = state.small_pool.upgrade();
+            drop(state);
+            if let Some(pool) = pool {
+                pool.release(slot.file_index, cached);
+            }
+        }
+        NativePayload::Eof => {}
+    }
     LFR_OK
 }
 
@@ -1187,23 +1294,19 @@ pub unsafe extern "system" fn lfr_hash_file(
             None => return LFR_INVALID,
         }
     };
-    let enabled = native_hash_options(context.config.hash_mask);
-    let mut hashes = match HashSet::new(&enabled) {
-        Ok(value) => value,
-        Err(error) => {
-            native_set_error(&context.shared, error);
-            return LFR_ERROR;
-        }
-    };
+    let mut hashes = FileHashes::new(context.config.hash_mask);
     let result = read_file_overlapped(
         &file.path,
         file.len,
         HASH_CHUNK_SIZE,
         context.cancel_event.0,
         context.config.io_policy,
-        |_offset, slice| hashes.update(slice),
+        |_offset, slice| {
+            hashes.update(slice);
+            Ok(())
+        },
     )
-    .and_then(|_| hashes.finish());
+    .map(|_| hashes.finish());
     match result {
         Ok(text) => native_copy_text(&text, buffer, capacity, written),
         Err(error) if error.kind() == io::ErrorKind::Interrupted => LFR_CANCELLED,
@@ -1236,6 +1339,52 @@ pub unsafe extern "system" fn lfr_get_file_hashes(
         None if state.cancelled => LFR_CANCELLED,
         None if !state.error.is_empty() => LFR_ERROR,
         None => LFR_TIMEOUT,
+    }
+}
+
+// Keep the entry on size probes and failed copies so the caller can retry.
+fn take_file_hashes<K: Eq + std::hash::Hash>(
+    results: &mut FxHashMap<K, String>,
+    index: K,
+    buffer: *mut u8,
+    capacity: u32,
+    written: *mut u32,
+) -> i32 {
+    let std::collections::hash_map::Entry::Occupied(entry) = results.entry(index) else {
+        return LFR_TIMEOUT;
+    };
+
+    // Copy and consume under the same lock, with one lookup.
+    let code = native_copy_text(entry.get(), buffer, capacity, written);
+    if code == LFR_OK {
+        entry.remove();
+    }
+    code
+}
+
+#[unsafe(no_mangle)]
+/// Consumes a streaming result only after a successful copy.
+///
+/// # Safety
+/// The context and output pointers must satisfy `lfr_get_file_hashes`.
+pub unsafe extern "system" fn lfr_take_file_hashes(
+    context: *mut LfrContext,
+    index: i64,
+    buffer: *mut u8,
+    capacity: u32,
+    written: *mut u32,
+) -> i32 {
+    let context = match native_context(context) {
+        Ok(value) => value,
+        Err(code) => return code,
+    };
+
+    // Completed results remain available even if a later file failed.
+    let mut state = native_lock(&context.shared);
+    match take_file_hashes(&mut state.results, index as u64, buffer, capacity, written) {
+        LFR_TIMEOUT if state.cancelled => LFR_CANCELLED,
+        LFR_TIMEOUT if !state.error.is_empty() => LFR_ERROR,
+        code => code,
     }
 }
 
