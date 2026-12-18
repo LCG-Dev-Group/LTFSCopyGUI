@@ -224,8 +224,19 @@ Public Class LTFSWriter
 
     <Category("LTFSWriter")>
     Public Property TapeDrive As String = ""
+    Private _currentSchema As ltfsindex
     <Category("LTFSWriter")>
     Public Property schema As ltfsindex
+        Get
+            Return _currentSchema
+        End Get
+        Set(value As ltfsindex)
+            If Not ReferenceEquals(_currentSchema, value) Then
+                _directorySorts.Clear()
+            End If
+            _currentSchema = value
+        End Set
+    End Property
     <Category("LTFSWriter")>
     Public Property plabel As New ltfslabel With {.blocksize = 524288}
     <Category("LTFSWriter")>
@@ -386,7 +397,8 @@ Public Class LTFSWriter
     <Category("LTFSWriter")>
     Public Property AllowOperation As Boolean
         Get
-            Return Not ShellTransferBusy
+            ' F8 can release the GUI lock without declaring the active writer idle to Explorer.
+            Return Volatile.Read(_allowOperationValue) <> 0 AndAlso WriterControlsAvailable
         End Get
         Set(value As Boolean)
             If TapeEjectedReadOnly Then value = False
@@ -405,8 +417,13 @@ Public Class LTFSWriter
     End Function
 
     ' Close admission before preparing work. A Shell command accepted just before Block wins.
-    Private Function TryBeginOperation() As Boolean
-        If ShellTransferBusy OrElse TapeEjectedReadOnly Then Return False
+    Private Function TryBeginOperation(Optional writerCommand As Boolean = False) As Boolean
+        ' F8 releases local commands only. Explorer and direct-copy requests still require idle.
+        If writerCommand Then
+            If Not CanOperateTape() Then Return False
+        ElseIf ShellTransferBusy OrElse TapeEjectedReadOnly Then
+            Return False
+        End If
         _shellMount?.Block()
         Return Not If(_shellMount?.HasHandoff, False)
     End Function
@@ -3303,8 +3320,12 @@ Public Class LTFSWriter
                 'that also contains more than 1024 subdirectories.
                 Dim remainingDirectories As Integer = My.Settings.LTFSWriter_WriterTreePageSize
 
+                Dim request As DirectorySortRequest = Nothing
+                _directorySorts.TryGetValue(directory, request)
                 While remainingDirectories > 0 AndAlso writerNode.NextDirectoryIndex < directoryCount
-                    Dim childDirectory As ltfsindex.directory = directory.GetLazyDirectoryAt(writerNode.NextDirectoryIndex)
+                    Dim index = writerNode.NextDirectoryIndex
+                    If request IsNot Nothing AndAlso index < request.DirectoryOrder.Length Then index = request.DirectoryOrder(index)
+                    Dim childDirectory As ltfsindex.directory = directory.GetLazyDirectoryAt(index)
                     writerNode.NextDirectoryIndex += 1
                     If childDirectory Is Nothing Then Continue While
 
@@ -3536,7 +3557,7 @@ Public Class LTFSWriter
     End Sub
 
     Private Sub ToolStripStatusLabel2_Click(sender As Object, e As EventArgs) Handles ToolStripStatusLabel2.Click
-        If ShellTransferBusy Then Return
+        If Not WriterControlsAvailable Then Return
         Try
             If Not TapeEjectedReadOnly Then
                 Dim handleSnapshot As IntPtr = driveHandle
@@ -3656,22 +3677,39 @@ Public Class LTFSWriter
                End Sub)
     End Sub
 
-    ' Pending Explorer handoffs disable the same commands without locking out their own reply.
-    Friend Sub UpdateOperationControls(Optional onlyIfChanged As Boolean = False)
-        Dim operationAllowed = Not ShellTransferBusy AndAlso Not TapeEjectedReadOnly
-        If onlyIfChanged AndAlso MenuStrip1.Enabled = operationAllowed Then Return
-        MenuStrip1.Enabled = operationAllowed
+    ' A running write still accepts flush/clean requests and automation changes.
+    ' A pending Explorer handoff or a direct-copy source has no local write to control.
+    Private ReadOnly Property WriterControlsAvailable As Boolean
+        Get
+            If TapeEjectedReadOnly OrElse _preparingShell Then Return False
+            If IsWriting Then Return True
+            Return _activeCopySource Is Nothing AndAlso Volatile.Read(_directCopyPasteConnecting) Is Nothing AndAlso
+                   Not If(_shellMount?.HasHandoff, False)
+        End Get
+    End Property
 
-        ' Keep navigation and cancellation available while rejecting new device requests.
-        自动化ToolStripMenuItem1.Enabled = operationAllowed
+    Friend Sub UpdateOperationControls(Optional onlyIfChanged As Boolean = False)
+        Dim controlsAllowed = WriterControlsAvailable
+        Dim operationAllowed = controlsAllowed AndAlso Volatile.Read(_allowOperationValue) <> 0
+        If onlyIfChanged AndAlso MenuStrip1.Enabled = controlsAllowed AndAlso
+            CommandBar.Enabled = operationAllowed AndAlso ToolStripDropDownButton1.Enabled = Not TapeEjectedReadOnly Then Return
+
+        MenuStrip1.Enabled = controlsAllowed
+        For Each menu As ToolStripMenuItem In MenuStrip1.Items
+            For Each item As ToolStripItem In menu.DropDownItems
+                If TypeOf item Is ToolStripDropDownItem Then
+                    item.Enabled = If(item Is 自动化ToolStripMenuItem1, controlsAllowed, operationAllowed)
+                End If
+            Next
+        Next
         CommandBar.Enabled = operationAllowed
         ContextMenuStrip1.Enabled = operationAllowed
         ContextMenuStrip3.Enabled = operationAllowed
-        ContextMenuStrip4.Enabled = operationAllowed
+        ContextMenuStrip4.Enabled = controlsAllowed
         ToolStripDropDownButton1.Enabled = Not TapeEjectedReadOnly
-        ToolStripDropDownButton2.Enabled = operationAllowed
-        ToolStripDropDownButton3.Enabled = operationAllowed
-        ToolStripStatusLabel2.Enabled = operationAllowed
+        ToolStripDropDownButton2.Enabled = controlsAllowed
+        ToolStripDropDownButton3.Enabled = controlsAllowed
+        ToolStripStatusLabel2.Enabled = controlsAllowed
     End Sub
     Public Function GetPath(ByVal n As TreeNode) As String
         Dim l As New List(Of String)
@@ -3722,6 +3760,7 @@ Public Class LTFSWriter
     Private Const ListItemCacheCapacity As Integer = 512
     Private _lazyListDirectory As ltfsindex.directory
     Private _lazyListFileCount As Integer
+    Private _lazyViewOrder As Integer()
     Private _lazyListPendingDirectory As ltfsindex.directory
     Private _lazyListPendingFileCount As Integer
     Private _lastListRefreshTag As Object = Nothing
@@ -3895,6 +3934,7 @@ Public Class LTFSWriter
         _listRows.Clear()
         _listItemCache.Clear()
         _listItemCacheOrder.Clear()
+        _lazyViewOrder = Nothing
         _lazyListDirectory = Nothing
         _lazyListFileCount = 0
         _lazyListPendingDirectory = Nothing
@@ -3922,6 +3962,12 @@ Public Class LTFSWriter
     Private Sub RefreshLazyListRowCounts()
         If _lazyListDirectory IsNot Nothing Then
             _lazyListFileCount = _lazyListDirectory.GetLazyDirectFileCount()
+            Dim request As DirectorySortRequest = Nothing
+            If _lazyViewOrder IsNot Nothing AndAlso _directorySorts.TryGetValue(_lazyListDirectory, request) AndAlso
+                _lazyViewOrder.Length <> request.PrefixCount(_lazyListDirectory) Then
+                TriggerTreeView1Event(True)
+                Return
+            End If
         End If
         If _lazyListPendingDirectory IsNot Nothing Then
             SyncLock _lazyListPendingDirectory.UnwrittenFiles
@@ -3960,7 +4006,7 @@ Public Class LTFSWriter
         ElseIf _lazyListDirectory IsNot Nothing Then
             Dim lazyIndex As Integer = index - _listRows.Count
             If lazyIndex < _lazyListFileCount Then
-                Dim file As ltfsindex.file = _lazyListDirectory.GetLazyFileAt(lazyIndex)
+                Dim file As ltfsindex.file = _lazyListDirectory.GetLazyFileAt(If(_lazyViewOrder Is Nothing OrElse lazyIndex >= _lazyViewOrder.Length, lazyIndex, _lazyViewOrder(lazyIndex)))
                 item = EnsureVirtualListViewItemColumns(New WriterListRow(WriterListRowKind.File, file).GetItem(Me))
             ElseIf _lazyListPendingDirectory IsNot Nothing Then
                 Dim pendingIndex As Integer = lazyIndex - _lazyListFileCount
@@ -4010,7 +4056,7 @@ Public Class LTFSWriter
         If _lazyListDirectory Is Nothing Then Return Nothing
         Dim lazyIndex As Integer = index - _listRows.Count
         If lazyIndex < _lazyListFileCount Then
-            Return _lazyListDirectory.GetLazyFileAt(lazyIndex)
+            Return _lazyListDirectory.GetLazyFileAt(If(_lazyViewOrder Is Nothing OrElse lazyIndex >= _lazyViewOrder.Length, lazyIndex, _lazyViewOrder(lazyIndex)))
         End If
 
         If _lazyListPendingDirectory Is Nothing Then Return Nothing
@@ -4300,15 +4346,34 @@ Public Class LTFSWriter
                     Dim d As ltfsindex.directory = DirectCast(TreeView1.SelectedNode.Tag, ltfsindex.directory)
                     ListView1.Tag = d
 
+                    Dim request As DirectorySortRequest = Nothing
+                    Dim sortView = _directorySorts.TryGetValue(d, request)
+                    Dim compareNames = If(sortView, DirectoryNameComparison(request.Logical), Nothing)
                     If d.HasUnmaterializedLazyContents Then
                         'Keep both collections virtual.  Enumerating d.UnwrittenFiles
                         'into WriterListRow objects here duplicates every pending
                         'file in a large add operation.
                         SetListViewRows(Nothing, d, includePendingFiles:=True)
+                        If sortView Then
+                            ' Keep virtual rows and pending indices intact. Only map persisted files.
+                            Dim count = request.PrefixCount(d)
+                            If request.Order Is Nothing OrElse request.Order.Length <> count Then
+                                Dim names = d.EnumerateLazyFiles().Take(count).Select(Function(file) file.name).ToArray()
+                                Dim order = Enumerable.Range(0, names.Length).ToArray()
+                                Array.Sort(order, Function(a, b) compareNames(names(a), names(b)))
+                                request.Order = order
+                            End If
+                            _lazyViewOrder = request.Order
+                        End If
                     Else
                         For Each f As ltfsindex.file In d.EnumerateLazyFiles()
                             pendingRows.Add(New WriterListRow(WriterListRowKind.File, f))
                         Next
+                        If sortView Then
+                            pendingRows.Sort(0, Math.Min(request.PrefixCount(d), pendingRows.Count),
+                                Comparer(Of WriterListRow).Create(Function(a, b) compareNames(
+                                    DirectCast(a.Value, ltfsindex.file).name, DirectCast(b.Value, ltfsindex.file).name)))
+                        End If
                         SyncLock d.UnwrittenFiles
                             For Each f As ltfsindex.file In d.UnwrittenFiles
                                 pendingRows.Add(New WriterListRow(WriterListRowKind.UnwrittenFile, f))
@@ -4961,6 +5026,7 @@ Public Class LTFSWriter
         SetStatusLight(LWStatus.Succ)
     End Sub
     Public Sub OnWriteFinished()
+        ApplyWriteSorts()
         If WA0ToolStripMenuItem.Checked Then Exit Sub
         If WA1ToolStripMenuItem.Checked Then
             Dim SilentBefore As Boolean = SilentMode
@@ -5558,7 +5624,7 @@ Public Class LTFSWriter
     End Function
 
     Public Sub AddFileOrDir(d As ltfsindex.directory, Paths As IEnumerable(Of String), ByVal match As String, Optional ByVal overwrite As Boolean = False, Optional writeAfterAdd As Boolean = False)
-        If Paths Is Nothing OrElse Not TryBeginOperation() Then Return
+        If Paths Is Nothing OrElse Not TryBeginOperation(writerCommand:=Not writeAfterAdd) Then Return
         Dim pathCount As Integer = GetEnumerableCount(Paths)
         SetStatusLight(LWStatus.Busy)
         Dim th As New Threading.Thread(
@@ -5586,7 +5652,7 @@ Public Class LTFSWriter
     Public Sub AddStableFilePlan(d As ltfsindex.directory,
                                  fileSeq As IEnumerable(Of GlobHelper.AddFile),
                                  Optional ByVal overwrite As Boolean = False)
-        If fileSeq Is Nothing OrElse Not TryBeginOperation() Then Return
+        If fileSeq Is Nothing OrElse Not TryBeginOperation(writerCommand:=True) Then Return
         Dim itemCount As Integer = GetEnumerableCount(fileSeq)
 
         SetStatusLight(LWStatus.Busy)
@@ -5600,7 +5666,7 @@ Public Class LTFSWriter
     End Sub
     Public Sub AddFileOrDir(d As ltfsindex.directory, Paths As IEnumerable(Of String), Optional ByVal overwrite As Boolean = False,
                             Optional ByVal exceptExtension As String() = Nothing, Optional writeAfterAdd As Boolean = False)
-        If Paths Is Nothing OrElse Not TryBeginOperation() Then Return
+        If Paths Is Nothing OrElse Not TryBeginOperation(writerCommand:=Not writeAfterAdd) Then Return
         Dim expectedIndex = schema
         Dim before = Interlocked.Read(_pendingAddVersion)
         Dim addedSuccessfully = False
@@ -5687,26 +5753,36 @@ Public Class LTFSWriter
     End Function
 
     Private Sub ImportDroppedFiles(paths As String())
-        If Not CanOperateTape() OrElse Not MenuStrip1.Enabled Then Return
-        Dim target = TryCast(ListView1.Tag, ltfsindex.directory)
-        If target IsNot Nothing Then ImportTapePaths(target, paths)
+        QueueWriterPaths(TryCast(ListView1.Tag, ltfsindex.directory), paths)
     End Sub
 
-    ' All copy and drop paths respect the active filter and overwrite preference.
+    ' Local drops and clipboard paths only stage files, even for Explorer's Cut effect.
+    Private Sub QueueWriterPaths(target As ltfsindex.directory, paths As String())
+        If target Is Nothing OrElse paths Is Nothing OrElse paths.Length = 0 OrElse Not CanOperateTape() Then Return
+        If paths.Length = 1 AndAlso _shellMount IsNot Nothing AndAlso ShellTapeAvailable AndAlso
+            _shellMount.TryPasteSelection(target, paths(0)) Then Return
+        AddImportPaths(target, paths, writeAfterAdd:=False)
+    End Sub
+
+    ' Only an Explorer mount request owns an automatic write and optional cut cleanup.
     Friend Sub ImportTapePaths(target As ltfsindex.directory, paths As String(), Optional cut As Boolean = False)
         If Not ShellTapeAvailable OrElse paths Is Nothing OrElse paths.Length = 0 OrElse ShellTransferBusy Then Return
-        ' Route a mounted tape selection before closing admission for a local scan.
         If paths.Length = 1 AndAlso _shellMount IsNot Nothing AndAlso _shellMount.TryPasteSelection(target, paths(0)) Then Return
         If Not TryBeginOperation() Then Return
         _shellImport = New ShellImport(If(cut, paths, Nothing))
+        AddImportPaths(target, paths, writeAfterAdd:=True)
+    End Sub
+
+    Private Sub AddImportPaths(target As ltfsindex.directory, paths As String(), writeAfterAdd As Boolean)
         Dim filter = My.Settings.LTFSWriter_MatchPattern
         Dim overwrite = 覆盖已有文件ToolStripMenuItem.Checked
         If String.IsNullOrEmpty(filter) Then
-            AddFileOrDir(target, paths, overwrite, writeAfterAdd:=True)
+            AddFileOrDir(target, paths, overwrite, writeAfterAdd:=writeAfterAdd)
         Else
-            AddFileOrDir(target, paths, filter, overwrite, writeAfterAdd:=True)
+            AddFileOrDir(target, paths, filter, overwrite, writeAfterAdd:=writeAfterAdd)
         End If
     End Sub
+
     Private Sub 导入文件ToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles 导入文件ToolStripMenuItem.Click
         If ListView1.Tag IsNot Nothing Then
             Dim sourceDirectory As String = SelectWriterFolder()
@@ -7498,6 +7574,10 @@ Public Class LTFSWriter
         Set(value As Boolean)
             If value Then _shellMount?.Block()
             Interlocked.Exchange(_writing, If(value, 1, 0))
+            ' The connection or Shell handoff may have locked the controls before writing started.
+            If value AndAlso IsHandleCreated AndAlso Not Disposing Then
+                BeginInvoke(Sub() UpdateOperationControls(onlyIfChanged:=True))
+            End If
         End Set
     End Property
     Private _PipeBufferLength As Long = 0
@@ -8821,7 +8901,7 @@ Public Class LTFSWriter
     Private Sub 写入数据ToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles 写入数据ToolStripMenuItem.Click
         ' An accepted DirectCopy continues its own connection; reject a second write.
         If sender Is Nothing OrElse sender IsNot _directCopyTargetSession Then
-            If Not TryBeginOperation() Then Return
+            If Not TryBeginOperation(writerCommand:=True) Then Return
         ElseIf TapeEjectedReadOnly Then
             Throw New OperationCanceledException()
         End If
@@ -9908,6 +9988,7 @@ Public Class LTFSWriter
                             (localCut AndAlso shellBatch.Pending.Count <> 0) Then
                             PrintMsg(ShellText("ShellSkipped"), IsWarn:=True)
                         ElseIf tapeCut OrElse localCut Then
+                            ApplyWriteSorts()
                             CommitShellIndex(False)
                             If tapeCut Then directSession.ConfirmCommit()
                             If localCut Then shellBatch.FinishMove(writerCancellation.Token)
@@ -10085,7 +10166,8 @@ Public Class LTFSWriter
                         ClearWriteCompletionState()
                         RefreshCapacity()
                         Invoke(Sub()
-                                   If Not StopFlag AndAlso TotalBytesUnindexed <> 0 AndAlso WA0ToolStripMenuItem.Checked AndAlso
+                                   ApplyWriteSorts()
+                                   If Not StopFlag AndAlso WA0ToolStripMenuItem.Checked AndAlso
                                        MessageBox.Show(Me, My.Resources.ResText_WFUp, My.Resources.ResText_OpSucc, MessageBoxButtons.OKCancel) = DialogResult.OK Then
                                        IsWriting = False
                                        更新数据区索引ToolStripMenuItem_Click(sender, e)
@@ -11212,16 +11294,21 @@ Public Class LTFSWriter
         Pause = False
     End Sub
     Private Sub ToolStripDropDownButton2_Click(sender As Object, e As EventArgs) Handles ToolStripDropDownButton2.Click
-        If ShellTransferBusy Then Return
+        If Not WriterControlsAvailable Then Return
         ForceFlush = True
         Flush = True
     End Sub
     Private Sub ToolStripDropDownButton3_Click(sender As Object, e As EventArgs) Handles ToolStripDropDownButton3.Click
-        If ShellTransferBusy OrElse TapeEjectedReadOnly Then Return
+        If Not WriterControlsAvailable Then Return
+        If Not AllowOperation Then
+            Clean = True
+            Return
+        End If
         Dim handleSnapshot As IntPtr = driveHandle
         If handleSnapshot = IntPtr.Zero OrElse handleSnapshot = New IntPtr(-1) Then Exit Sub
-        ' The manual action starts only while idle.
+        If Not TryBeginOperation(writerCommand:=True) Then Return
         LockGUI(True)
+        ToolStripDropDownButton3.Enabled = False
         Task.Run(Sub()
                      Try
                          SyncLock TapeUtils.GetSCSIOperationLock(handleSnapshot)
@@ -12600,7 +12687,7 @@ Public Class LTFSWriter
     End Sub
 
     Private Sub ImportFilesButton_Click(sender As Object, e As EventArgs) Handles ImportFilesButton.Click
-        If ShellTransferBusy Then Return
+        If Not CanOperateTape() Then Return
         导入文件ToolStripMenuItem_Click(sender, e)
     End Sub
 
@@ -12609,13 +12696,12 @@ Public Class LTFSWriter
     End Sub
 
     Private Sub BackupIndexButton_Click(sender As Object, e As EventArgs) Handles BackupIndexButton.Click
-        If ShellTransferBusy Then Return
+        If Not CanOperateTape() Then Return
         备份当前索引ToolStripMenuItem_Click(sender, e)
     End Sub
 
     Private Sub SafeEjectButton_Click(sender As Object, e As EventArgs) Handles SafeEjectButton.Click
-        If ShellTransferBusy Then Return
-        If TapeEjectedReadOnly Then Exit Sub
+        If Not CanOperateTape() Then Return
         If MessageBox.Show(New Form With {.TopMost = True}, My.Resources.ResText_UIE, My.Resources.ResText_Confirm, MessageBoxButtons.OKCancel) = DialogResult.Cancel Then Exit Sub
         Dim th As New Threading.Thread(
                 Sub()
@@ -12655,7 +12741,7 @@ Public Class LTFSWriter
     End Sub
 
     Private Sub MergeHashButton_Click(sender As Object, e As EventArgs) Handles MergeHashButton.Click
-        If ShellTransferBusy Then Return
+        If Not CanOperateTape() Then Return
         合并SHA1ToolStripMenuItem_Click(sender, e)
     End Sub
 
@@ -12706,7 +12792,7 @@ Public Class LTFSWriter
     End Sub
 
     Private Sub VerifySourceButton_Click(sender As Object, e As EventArgs) Handles VerifySourceButton.Click
-        If ShellTransferBusy Then Return
+        If Not CanOperateTape() Then Return
         校验源文件ToolStripMenuItem_Click(sender, e)
     End Sub
 
@@ -14401,31 +14487,24 @@ Public Class LTFSWriter
         End Using
     End Sub
 
-    ' Capture the file list and its explicit cut effect from the same clipboard object.
-    Private Shared Function ClipboardCut(data As Windows.Forms.IDataObject) As Boolean
-        Dim effect = TryCast(data.GetData("Preferred DropEffect", False), IO.MemoryStream)
-        If effect Is Nothing OrElse effect.Length < 4 Then Return False
-        Return BitConverter.ToUInt32(effect.ToArray(), 0) = CUInt(DragDropEffects.Move)
-    End Function
-
-    Private Function TryPasteFiles(target As ltfsindex.directory, Optional allowText As Boolean = False) As Boolean
-        Dim data = Clipboard.GetDataObject()
+    Private Function TryPasteFiles(target As ltfsindex.directory, data As Windows.Forms.IDataObject, Optional allowText As Boolean = False) As Boolean
         If data Is Nothing Then Return False
         If data.GetDataPresent(DirectTapeCopyProtocol.ClipboardFormat, False) Then
             Dim offer = TryCast(data.GetData(DirectTapeCopyProtocol.ClipboardFormat, False), String)
             Return TryBeginDirectTapePaste(Nothing, offer)
         End If
-        If target Is Nothing Then Return False
+        If target Is Nothing OrElse Not CanOperateTape() Then Return False
 
-        ' Text paths have no move contract. Only a real file list can authorize deletion.
-        Dim paths = TryCast(data.GetData(DataFormats.FileDrop, True), String())
-        Dim cut = paths IsNot Nothing AndAlso ClipboardCut(data)
-        If paths Is Nothing AndAlso allowText Then
+        Dim paths As String() = Nothing
+        If allowText Then
             Dim text = TryCast(data.GetData(DataFormats.UnicodeText, True), String)
             If text IsNot Nothing Then paths = text.Split({vbCr, vbLf}, StringSplitOptions.RemoveEmptyEntries)
         End If
+        If paths Is Nothing Then paths = TryCast(data.GetData(DataFormats.FileDrop, True), String())
         If paths Is Nothing OrElse paths.Length = 0 Then Return False
-        ImportTapePaths(target, paths, cut)
+        ' Complete the internal move before the asynchronous local import locks the Writer.
+        If allowText AndAlso Not MyClipBoard.IsEmpty Then 粘贴选中ToolStripMenuItem_Click(Me, EventArgs.Empty)
+        QueueWriterPaths(target, paths)
         Return True
     End Function
 
@@ -14719,7 +14798,7 @@ Public Class LTFSWriter
     End Sub
 
     Private Sub 剪切文件ToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles 剪切文件ToolStripMenuItem.Click
-        If ShellTransferBusy Then Return
+        If Not CanOperateTape() Then Return
         Dim selectedFiles As List(Of ltfsindex.file) = GetSelectedListViewFiles()
         If selectedFiles.Count > 0 Then
             Dim flist As New List(Of ltfsindex.file)
@@ -14744,7 +14823,7 @@ Public Class LTFSWriter
     End Sub
 
     Private Sub 剪切目录ToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles 剪切目录ToolStripMenuItem.Click
-        If ShellTransferBusy Then Return
+        If Not CanOperateTape() Then Return
         Dim Nodes As List(Of TreeNode) = SelectedNodes
         If Nodes.Count = 0 Then Exit Sub
         For Each n As TreeNode In Nodes
@@ -14765,10 +14844,10 @@ Public Class LTFSWriter
     ' The system clipboard may change while the Writer has no focus. Inspect formats only.
     Private Sub PasteMenuOpening(sender As Object, e As ComponentModel.CancelEventArgs) Handles ContextMenuStrip1.Opening, ContextMenuStrip3.Opening
         Dim item = If(sender Is ContextMenuStrip1, 粘贴选中ToolStripMenuItem1, 粘贴选中ToolStripMenuItem)
-        Dim available = ShellTapeAvailable AndAlso Not ShellTransferBusy AndAlso TypeOf ListView1.Tag Is ltfsindex.directory
+        Dim available = CanOperateTape() AndAlso TypeOf ListView1.Tag Is ltfsindex.directory
         If available AndAlso MyClipBoard.IsEmpty Then
             Try
-                available = Clipboard.ContainsFileDropList() OrElse Clipboard.ContainsData(DirectTapeCopyProtocol.ClipboardFormat)
+                available = Clipboard.ContainsFileDropList() OrElse (ShellTapeAvailable AndAlso Clipboard.ContainsData(DirectTapeCopyProtocol.ClipboardFormat))
             Catch ex As Runtime.InteropServices.ExternalException
                 available = False
             End Try
@@ -14778,11 +14857,11 @@ Public Class LTFSWriter
     End Sub
 
     Private Sub 粘贴选中ToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles 粘贴选中ToolStripMenuItem.Click
-        If ShellTransferBusy OrElse Not ShellTapeAvailable Then Return
+        If Not CanOperateTape() OrElse Not TypeOf ListView1.Tag Is ltfsindex.directory Then Return
         ' No file list and no internal entries means there is nothing to change.
         If MyClipBoard.IsEmpty Then
             Try
-                TryPasteFiles(TryCast(ListView1.Tag, ltfsindex.directory))
+                TryPasteFiles(TryCast(ListView1.Tag, ltfsindex.directory), Clipboard.GetDataObject())
             Catch ex As Exception
                 MessageBox.Show(New Form With {.TopMost = True}, ex.Message, My.Resources.ResText_Warning, MessageBoxButtons.OK, MessageBoxIcon.Warning)
             End Try
@@ -15340,6 +15419,10 @@ Public Class LTFSWriter
                         End Try
                     End If
                     Try
+                        Invoke(Sub()
+                                   _compressedWriteActive = False
+                                   ApplyWriteSorts()
+                               End Sub)
                         LockGUI(False)
                     Catch cleanupEx As Exception
                         Log.Error(cleanupEx, "Compressed writer GUI unlock failed.")
@@ -15357,6 +15440,7 @@ Public Class LTFSWriter
                        End Sub)
             End Sub)
             StopFlag = False
+            _compressedWriteActive = True
             LockGUI()
             th.Start()
         End If
@@ -15687,6 +15771,14 @@ Public Class LTFSWriter
         Next
 
         If _lazyListDirectory Is Nothing OrElse Not SameDirectoryRecord(_lazyListDirectory, directory) Then Return -1
+        If _lazyViewOrder IsNot Nothing Then
+            If directFileIndex >= _lazyViewOrder.Length AndAlso directFileIndex < _lazyListFileCount Then Return directFileIndex
+            If directFileIndex >= 0 Then Return Array.IndexOf(_lazyViewOrder, directFileIndex)
+            For i As Integer = 0 To _lazyListFileCount - 1
+                If SameFileRecord(GetListViewFile(i), target) Then Return i
+            Next
+            Return -1
+        End If
         'Lazy rows put persisted files before unwritten files.  The search
         'entry already knows the persisted file's direct index, so avoid
         'walking the whole directory on the UI thread and account for the
@@ -15858,60 +15950,132 @@ Public Class LTFSWriter
         End Try
     End Sub
 
-    Private Sub SortCurrentDirectory(directory As ltfsindex.directory, logicalSort As Boolean)
-        If directory Is Nothing OrElse Not AllowOperation Then Exit Sub
-        Dim localeName As String = Globalization.CultureInfo.CurrentCulture.Name
-        Dim total As Long
+    ' Owned by the UI thread. Lazy tree navigation can recreate wrappers for the same record.
+    Private NotInheritable Class DirectorySortRequest
+        Public ReadOnly Logical As Boolean
+        Public ReadOnly Depth As Integer
+        Public Persist As Boolean
+        Public Order As Integer()
+        Public ReadOnly DirectoryOrder As Integer()
+        Private ReadOnly _fileCount As Integer
+        Private ReadOnly _removed As Integer
+
+        Public Sub New(d As ltfsindex.directory, logicalSort As Boolean, level As Integer, writing As Boolean, compare As Comparison(Of String))
+            Logical = logicalSort
+            Depth = level
+            Persist = writing
+            _fileCount = d.GetLazyDirectFileCount()
+            _removed = d.RemovedBackingFileCount()
+            Dim names = d.EnumerateLazyDirectories().Take(d.GetLazyDirectDirectoryCount()).Select(Function(child) child.name).ToArray()
+            DirectoryOrder = Enumerable.Range(0, names.Length).ToArray()
+            Array.Sort(DirectoryOrder, Function(a, b) compare(names(a), names(b)))
+        End Sub
+
+        Public Function PrefixCount(d As ltfsindex.directory) As Integer
+            ' Overwriting a backing record removes it from the original prefix.
+            Return Math.Max(0, Math.Min(d.GetLazyDirectFileCount(), _fileCount - (d.RemovedBackingFileCount() - _removed)))
+        End Function
+    End Class
+
+    Private ReadOnly _directorySorts As New Dictionary(Of ltfsindex.directory, DirectorySortRequest)(DirectoryRecordComparer.Instance)
+    Private _compressedWriteActive As Boolean
+
+    Private Function DirectoryNameComparison(logical As Boolean) As Comparison(Of String)
+        If logical Then Return AddressOf ExplorerComparer.Compare
+        Return Function(a, b) String.Compare(a, b, StringComparison.CurrentCulture)
+    End Function
+
+    Private Sub SortIndexedChildren(target As ltfsindex.directory, logical As Boolean,
+                                    localeName As String, progress As NativeDirectorySortProgressCallback)
+        Dim result As NativeStoreDirectorySortResultData = Nothing
         Try
-            total = Math.Max(0L, directory.GetDirectSortChildCount())
+            If target.TrySortChildrenNative(logical, localeName, progress, result) Then Return
+        Catch ex As EntryPointNotFoundException
+            ' Older native DLLs use the managed path.
+        End Try
+        Dim compareNames = DirectoryNameComparison(logical)
+        target.SortChildrenByName(compareNames, compareNames, includeChanges:=True)
+    End Sub
+
+    Private Sub ApplyWriteSorts()
+        If InvokeRequired Then
+            Invoke(New Action(AddressOf ApplyWriteSorts))
+            Return
+        End If
+        ' Sort descendants first so materializing a parent picks up the sorted child.
+        Dim pending = _directorySorts.Where(Function(pair) pair.Value.Persist).
+            OrderByDescending(Function(pair) pair.Value.Depth).ToArray()
+        If pending.Length = 0 Then Return
+        For Each pair In pending
+            Try
+                Dim target = ResolvePendingDirectory(pair.Key)
+                Dim count = pair.Value.PrefixCount(target)
+                Dim directoryCount = pair.Value.DirectoryOrder.Length
+                If count = target.GetLazyDirectFileCount() AndAlso directoryCount = target.GetLazyDirectDirectoryCount() Then
+                    SortIndexedChildren(target, pair.Value.Logical, Globalization.CultureInfo.CurrentCulture.Name, Nothing)
+                Else
+                    Dim compareNames = DirectoryNameComparison(pair.Value.Logical)
+                    target.SortChildrenByName(compareNames, compareNames, includeChanges:=True, filePrefix:=count, directoryPrefix:=directoryCount)
+                End If
+                Modified = True
+                If TotalBytesUnindexed = 0 Then TotalBytesUnindexed = 1
+                _directorySorts.Remove(pair.Key)
+            Catch ex As Exception
+                PrintMsg($"Directory sort failed: {ex}", IsWarn:=True)
+                pair.Value.Persist = False
+            End Try
+        Next
+        RefreshDisplay()
+    End Sub
+
+    Private Sub SortCurrentDirectory(logicalSort As Boolean)
+        Dim node = TreeView1.SelectedNode
+        Dim directory = TryCast(node?.Tag, ltfsindex.directory)
+        If node Is Nothing Then directory = TryCast(ListView1.Tag, ltfsindex.directory)
+        If directory Is Nothing OrElse Volatile.Read(_directorySortProgressActive) <> 0 Then Return
+        Dim parent = TryCast(node?.Parent?.Tag, ltfsindex.directory)
+        Dim writing = IsWriting OrElse _compressedWriteActive
+        If Not AllowOperation OrElse writing Then
+            Dim depth = If(node Is Nothing, 0, node.Level)
+            Dim compare = DirectoryNameComparison(logicalSort)
+            directory = ResolvePendingDirectory(directory)
+            _directorySorts(directory) = New DirectorySortRequest(directory, logicalSort, depth, writing, compare)
+            If parent IsNot Nothing Then
+                parent = ResolvePendingDirectory(parent)
+                _directorySorts(parent) = New DirectorySortRequest(parent, logicalSort, depth - 1, writing, compare)
+            End If
+            RefreshDisplay()
+            Return
+        End If
+        _directorySorts.Remove(directory)
+        If parent IsNot Nothing Then _directorySorts.Remove(parent)
+        Dim targets As New List(Of ltfsindex.directory) From {ResolvePendingDirectory(directory)}
+        If parent IsNot Nothing AndAlso Not SameDirectoryRecord(directory, parent) Then targets.Add(ResolvePendingDirectory(parent))
+        Dim localeName As String = Globalization.CultureInfo.CurrentCulture.Name
+        Dim total As Long = 0
+        Try
+            For Each target In targets
+                total += target.GetDirectSortChildCount()
+            Next
         Catch
-            total = 0L
+            total = 0
         End Try
 
         LockGUI(True)
         BeginDirectorySortProgress(total)
         Task.Run(
             Sub()
+                Dim completed As ULong = 0
                 Dim nativeProgressCallback As NativeDirectorySortProgressCallback =
                     Sub(processed As ULong, nativeTotal As ULong, userData As IntPtr)
-                        ReportDirectorySortProgress(processed, nativeTotal)
+                        ReportDirectorySortProgress(completed + processed, CULng(total))
                     End Sub
                 Try
-                    Dim nativeResult As NativeStoreDirectorySortResultData = Nothing
-                    Dim nativeUsed As Boolean = False
-                    Try
-                        nativeUsed = directory.TrySortChildrenNative(logicalSort,
-                                                                      localeName,
-                                                                      nativeProgressCallback,
-                                                                      nativeResult)
-                    Catch ex As EntryPointNotFoundException
-                        'An older native DLL can still use the managed sort
-                        'path until the application is rebuilt.
-                        nativeUsed = False
-                    End Try
-
-                    If Not nativeUsed Then
-                        If logicalSort Then
-                            Dim explorerComparer As New ExplorerUtils
-                            directory.SortChildrenByName(
-                                Function(left As String, right As String) As Integer
-                                    Return explorerComparer.Compare(left, right)
-                                End Function,
-                                Function(left As String, right As String) As Integer
-                                    Return explorerComparer.Compare(left, right)
-                                End Function)
-                        Else
-                            directory.SortChildrenByName(
-                                Function(left As String, right As String) As Integer
-                                    Return String.Compare(If(left, String.Empty), If(right, String.Empty), StringComparison.CurrentCulture)
-                                End Function,
-                                Function(left As String, right As String) As Integer
-                                    Return String.Compare(If(left, String.Empty), If(right, String.Empty), StringComparison.CurrentCulture)
-                                End Function)
-                        End If
-                        If total > 0 Then ReportDirectorySortProgress(CULng(total), CULng(total))
-                    End If
-
+                    For Each target In targets
+                        SortIndexedChildren(target, logicalSort, localeName, nativeProgressCallback)
+                        completed += CULng(target.GetDirectSortChildCount())
+                        ReportDirectorySortProgress(completed, CULng(total))
+                    Next
                     RefreshDisplay()
                     FinishDirectorySortProgress(True)
                 Catch ex As Exception
@@ -16138,10 +16302,38 @@ Public Class LTFSWriter
                      End Try
                  End Sub)
     End Sub
+    Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
+        If keyData = (Keys.Control Or Keys.F5) OrElse keyData = (Keys.Control Or Keys.Alt Or Keys.F5) Then
+            TVKeyCancelFlag = True
+            SortCurrentDirectory((keyData And Keys.Alt) = Keys.None)
+            Return True
+        End If
+        Return MyBase.ProcessCmdKey(msg, keyData)
+    End Function
+
     Private Sub LTFSWriter_KeyDown(sender As Object, e As KeyEventArgs) Handles Me.KeyDown
+        If e.Control AndAlso e.KeyCode <> Keys.ControlKey AndAlso TreeView1.Focused Then TVKeyCancelFlag = True
+        If e.KeyCode = Keys.F5 AndAlso e.Control Then
+            e.SuppressKeyPress = True
+            SortCurrentDirectory(Not e.Alt)
+            Return
+        End If
+        If TextBoxSelectedPath.Focused Then
+            Select Case e.KeyCode
+                Case Keys.A, Keys.C, Keys.X, Keys.Delete, Keys.Insert, Keys.Left, Keys.Right, Keys.Home, Keys.End, Keys.Back, Keys.Z
+                    Return
+            End Select
+        End If
         If TapeEjectedReadOnly Then Exit Sub
-        ' Preserve Ctrl+P and cancellation; F8 must never unlock an active Writer.
-        If ShellTransferBusy AndAlso Not (e.Control AndAlso e.KeyCode = Keys.P) Then
+        ' Debug toggle must run before the busy shortcut filter, including the second F8.
+        If e.KeyCode = Keys.F8 Then
+            If WriterControlsAvailable Then LockGUI(AllowOperation)
+            Return
+        End If
+        Dim writerShortcut = e.KeyCode = Keys.F12 OrElse (e.KeyCode = Keys.F5 AndAlso Not e.Control) OrElse
+                             (e.Control AndAlso e.KeyCode = Keys.T)
+        If Not AllowOperation AndAlso Not (e.Control AndAlso e.KeyCode = Keys.P) AndAlso
+            Not (writerShortcut AndAlso WriterControlsAvailable) Then
             If e.KeyCode = Keys.Delete OrElse e.Control Then e.SuppressKeyPress = True
             Return
         End If
@@ -16155,7 +16347,7 @@ Public Class LTFSWriter
                     e.Handled = True
                     e.SuppressKeyPress = True
                     Try
-                        If TryPasteFiles(TryCast(ListView1.Tag, ltfsindex.directory), allowText:=True) Then Return
+                        If TryPasteFiles(TryCast(ListView1.Tag, ltfsindex.directory), Clipboard.GetDataObject(), allowText:=True) Then Return
                         If Not MyClipBoard.IsEmpty Then 粘贴选中ToolStripMenuItem_Click(sender, e)
                     Catch ex As Exception
                         MessageBox.Show(New Form With {.TopMost = True}, ex.Message, My.Resources.ResText_Warning, MessageBoxButtons.OK, MessageBoxIcon.Warning)
@@ -16163,7 +16355,6 @@ Public Class LTFSWriter
                 End If
             Case Keys.C
                 If e.Control AndAlso Not e.Alt AndAlso Not e.Shift Then
-                    If TextBoxSelectedPath.Focused Then Exit Sub
                     TVKeyCancelFlag = True
                     CtrlDown = True
                     CopySelectedToAnotherTape(sender, e)
@@ -16208,16 +16399,6 @@ Public Class LTFSWriter
                 If LastSearchKW = "" Then GetSearchInput()
                 Search()
             Case Keys.F5
-                If e.Control Then
-                    TVKeyCancelFlag = True
-                    CtrlDown = True
-                    e.SuppressKeyPress = True
-                    e.Handled = True
-                    If Not AllowOperation Then Exit Select
-                    Dim dir As ltfsindex.directory = TryCast(ListView1.Tag, ltfsindex.directory)
-                    If dir IsNot Nothing Then SortCurrentDirectory(dir, Not e.Alt)
-                    Exit Select
-                End If
                 RefreshDisplay()
             Case Keys.F12
                 If Not e.Control Then
@@ -16608,7 +16789,7 @@ Public Class LTFSWriter
     End Function
 
     Private Sub 监控写入ToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles 监控写入ToolStripMenuItem.Click
-        If ShellTransferBusy Then Return
+        If Not WriterControlsAvailable Then Return
         Dim frm As New Form With {
             .Width = 780,
             .Height = 560,
@@ -16809,7 +16990,7 @@ Public Class LTFSWriter
                         Try
                             Dim matcher As Matcher = GlobCollector.BuildMatcherFromString(filterText)
                             While Not token.IsCancellationRequested
-                                If Not AllowOperation Then
+                                If ShellTransferBusy Then
                                     updateStatus("等待当前 LTFS 操作完成...")
                                     token.WaitHandle.WaitOne(500)
                                     Continue While
@@ -17158,7 +17339,7 @@ Public Class LTFSWriter
     End Sub
 
     Private Sub ForceEjectButton_Click(sender As Object, e As EventArgs) Handles ForceEjectButton.Click
-        If TapeEjectedReadOnly OrElse ShellTransferBusy Then Return
+        If Not CanOperateTape() Then Return
         If MessageBox.Show(New Form With {.TopMost = True}, My.Resources.ResText_ForceEjectConfirm, My.Resources.ResText_Confirm, MessageBoxButtons.OKCancel) = DialogResult.Cancel Then Exit Sub
         LockGUI(True)
         Task.Run(Sub()
@@ -17196,6 +17377,7 @@ Public Class LTFSWriter
                      Dim writeTasks As New List(Of Task)
                      Dim LTE As AutoResetEvent = Nothing
                      Dim LWTE As AutoResetEvent = Nothing
+                     Dim updateIndexAfterCleanup As Boolean = False
                      Dim locateTask As Task = Nothing
                      Dim tapeUnitReserved As Boolean = False
                      Dim mediumRemovalPrevented As Boolean = False
@@ -17701,7 +17883,7 @@ Public Class LTFSWriter
                          RefreshCapacity()
                          Invoke(Sub()
                                     If Not StopFlag AndAlso WA0ToolStripMenuItem.Checked AndAlso MessageBox.Show(New Form With {.TopMost = True}, My.Resources.ResText_WFUp, My.Resources.ResText_OpSucc, MessageBoxButtons.OKCancel) = DialogResult.OK Then
-                                        更新数据区索引ToolStripMenuItem_Click(sender, e)
+                                        updateIndexAfterCleanup = True
                                     End If
                                     PrintMsg(OnWriteFinishMessage)
                                     SetStatusLight(If(StopFlag, LWStatus.Err, LWStatus.Succ))
@@ -17804,9 +17986,15 @@ Public Class LTFSWriter
                          End If
                          IsWriting = False
                          Try
-                             LockGUI(False)
+                             ApplyWriteSorts()
+                             If updateIndexAfterCleanup AndAlso Not TapeEjectedReadOnly Then
+                                 Invoke(Sub() 更新数据区索引ToolStripMenuItem_Click(sender, e))
+                             Else
+                                 LockGUI(False)
+                             End If
                          Catch cleanupEx As Exception
-                             Log.Error(cleanupEx, "Hard-drive writer GUI unlock failed.")
+                             Log.Error(cleanupEx, "Hard-drive writer completion failed.")
+                             If Not IsDisposed Then LockGUI(False)
                          End Try
                      End Try
                  End Sub)

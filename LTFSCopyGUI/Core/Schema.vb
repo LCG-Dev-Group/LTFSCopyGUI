@@ -933,6 +933,11 @@ Public Class ltfsindex
                     (_contents._file IsNot Nothing AndAlso _contents._file.Count > 0))
         End Function
 
+        Friend Function RemovedBackingFileCount() As Integer
+            If _lazyStore Is Nothing Then Return 0
+            Return _lazyStore.GetRemovedFileCount(_lazyRecordOffset)
+        End Function
+
         Friend Function GetLazyDirectFileCount() As Integer
             If _lazyStore Is Nothing OrElse _lazyContentsLoaded Then Return If(_contents Is Nothing OrElse _contents._file Is Nothing, 0, _contents._file.Count)
             Return _lazyStore.GetVisibleDirectoryFileCount(_lazyRecordOffset)
@@ -1075,7 +1080,17 @@ Public Class ltfsindex
             Next
         End Function
 
-        Friend Sub SortChildrenByName(fileComparer As Comparison(Of String), directoryComparer As Comparison(Of String))
+        Friend Sub SortChildrenByName(fileComparer As Comparison(Of String), directoryComparer As Comparison(Of String),
+                                      Optional includeChanges As Boolean = False,
+                                      Optional filePrefix As Integer = Integer.MaxValue,
+                                      Optional directoryPrefix As Integer = Integer.MaxValue)
+            ' The backing chains exclude additions and retain the original names of renamed entries.
+            ' Keep the sorted live directory when the tree reconstructs its lazy child objects.
+            If includeChanges AndAlso HasLazyRecord AndAlso
+                (_lazyContentsLoaded OrElse filePrefix <> Integer.MaxValue OrElse directoryPrefix <> Integer.MaxValue OrElse Not _lazyStore.CanUseNativeDirectorySort()) Then
+                EnsureLazyContents()
+                MarkLazyMetadataDirty()
+            End If
             If _lazyStore IsNot Nothing AndAlso Not _lazyContentsLoaded Then
                 If fileComparer IsNot Nothing Then _lazyStore.SortFileChildren(_lazyRecordOffset, fileComparer)
                 If directoryComparer IsNot Nothing Then _lazyStore.SortDirectoryChildren(_lazyRecordOffset, directoryComparer)
@@ -1089,10 +1104,12 @@ Public Class ltfsindex
 
             If _contents Is Nothing Then _contents = New contentsDef
             If fileComparer IsNot Nothing AndAlso _contents._file IsNot Nothing Then
-                _contents._file.Sort(Function(left As file, right As file) fileComparer(left.name, right.name))
+                _contents._file.Sort(0, Math.Min(filePrefix, _contents._file.Count),
+                    Comparer(Of file).Create(Function(left, right) fileComparer(left.name, right.name)))
             End If
             If directoryComparer IsNot Nothing AndAlso _contents._directory IsNot Nothing Then
-                _contents._directory.Sort(Function(left As directory, right As directory) directoryComparer(left.name, right.name))
+                _contents._directory.Sort(0, Math.Min(directoryPrefix, _contents._directory.Count),
+                    Comparer(Of directory).Create(Function(left, right) directoryComparer(left.name, right.name)))
             End If
             _totalCountsDirty = True
         End Sub
